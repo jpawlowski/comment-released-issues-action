@@ -12,10 +12,16 @@ set -euo pipefail
 
 TAG="${TAG:?Set the tag input, or run this action on a release event}"
 export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:?}"
-export SKIP_ASSOCIATIONS="${SKIP_ASSOCIATIONS-OWNER,MEMBER,COLLABORATOR}"
+SKIP_ASSOCIATIONS="$(tr '[:lower:]' '[:upper:]' <<<"${SKIP_ASSOCIATIONS-OWNER,MEMBER,COLLABORATOR}")"
+export SKIP_ASSOCIATIONS
 COMMENT="${COMMENT:?}"
 PRERELEASE_COMMENT="${PRERELEASE_COMMENT:?}"
-DRY_RUN="${DRY_RUN:-false}"
+DRY_RUN="$(tr '[:upper:]' '[:lower:]' <<<"${DRY_RUN:-false}")"
+# A comment cannot be taken back, so a value that is neither of the two stops the run.
+if [[ "${DRY_RUN}" != true && "${DRY_RUN}" != false ]]; then
+    echo "::error::dry-run must be true or false, not ${DRY_RUN}"
+    exit 1
+fi
 
 # shellcheck disable=SC2016  # GraphQL variables, not shell ones
 QUERY='query($owner: String!, $name: String!, $oid: GitObjectID!) {
@@ -46,7 +52,7 @@ QUERY='query($owner: String!, $name: String!, $oid: GitObjectID!) {
 FILTER='.data.repository.object.associatedPullRequests.nodes[]?
   | select(.merged) | .closingIssuesReferences.nodes[]
   | select(.repository.nameWithOwner == env.GITHUB_REPOSITORY)
-  | select(.state == "CLOSED" and .stateReason != "NOT_PLANNED")
+  | select(.state == "CLOSED" and (.stateReason == "COMPLETED" or .stateReason == null))
   | select(.author.__typename != "Bot")
   | select(.authorAssociation as $a | env.SKIP_ASSOCIATIONS | split(",") | map(gsub("\\s"; "")) | index($a) | not)
   | .number'
@@ -65,19 +71,34 @@ if [[ -z "${prerelease}" ]]; then
     exit 1
 fi
 
+# The part of a tag before its version: releases of one component compare only with each other.
+line() {
+    sed -E 's/[0-9]+\.[0-9]+.*$//' <<<"$1"
+}
+
 # The newest published release behind TAG. A stable release looks past pre-releases, so an issue announced in
-# a pre-release is announced once more when the change reaches everyone.
+# a pre-release is announced once more when the change reaches everyone. Where only pre-releases came before,
+# the range starts at the oldest of them.
 base=""
+oldest=""
 while IFS=$'\t' read -r candidate flag; do
     [[ -n "${candidate}" && "${candidate}" != "${TAG}" ]] || continue
-    [[ "${prerelease}" == true || "${flag}" == false ]] || continue
-    status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${candidate}...${TAG}?per_page=1" --jq .status)" ||
-        continue
-    if [[ "${status}" == ahead ]]; then
+    [[ "$(line "${candidate}")" == "$(line "${TAG}")" ]] || continue
+    # Only "no common history" rules a release out. Any other failure would move the range further back.
+    if ! status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${candidate}...${TAG}?per_page=1" \
+        --jq .status 2>&1)"; then
+        [[ "${status}" == *"HTTP 404"* ]] && continue
+        echo "::error::Could not compare ${candidate} with ${TAG}: ${status}"
+        exit 1
+    fi
+    [[ "${status}" == ahead ]] || continue
+    if [[ "${prerelease}" == true || "${flag}" == false ]]; then
         base="${candidate}"
         break
     fi
+    oldest="${candidate}"
 done <<<"${releases}"
+base="${base:-${oldest}}"
 
 if [[ -z "${base}" ]]; then
     echo "::notice::No published release before ${TAG}: nothing to compare with, no comments"
@@ -103,14 +124,16 @@ if [[ "${prerelease}" == true ]]; then
 else
     text="${COMMENT}"
 fi
-text="${text//'{release_link}'/"${link}"}"
-text="${text//'{tag}'/"${TAG}"}"
+# Unquoted, because bash 3.2 (macOS runners) keeps quotes; bash 5.2 would otherwise expand "&".
+shopt -u patsub_replacement 2>/dev/null || true
+text=${text//'{release_link}'/$link}
+text=${text//'{tag}'/$TAG}
 marker="<!-- comment-released-issues:${TAG} -->"
 
 # Only a marker from a bot or a maintainer counts, so that nobody else can silence the comment.
 TRUSTED='.[] | select(.user.type == "Bot" or (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))) | .body'
 
-commented=()
+commented=""
 while read -r issue; do
     [[ -n "${issue}" ]] || continue
     if ! posted="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${issue}/comments?per_page=100" \
@@ -120,16 +143,16 @@ while read -r issue; do
         echo "#${issue} already has the comment for ${TAG}"
     elif [[ "${DRY_RUN}" == true ]]; then
         echo "Dry run: would comment on #${issue}"
-        commented+=("${issue}")
+        commented+="${commented:+ }${issue}"
     elif gh api "repos/${GITHUB_REPOSITORY}/issues/${issue}/comments" \
         -f body="${text}"$'\n\n'"${marker}" --silent; then
         echo "Commented on #${issue}"
-        commented+=("${issue}")
+        commented+="${commented:+ }${issue}"
     else
         echo "::warning::Could not comment on #${issue}"
     fi
 done <<<"$(sort -nu <<<"${issues}")"
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-    echo "issues=${commented[*]}" >>"${GITHUB_OUTPUT}"
+    echo "issues=${commented}" >>"${GITHUB_OUTPUT}"
 fi

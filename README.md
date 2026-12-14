@@ -41,15 +41,17 @@ No checkout is needed. If your release is created as a draft, run the action aft
 
 ## Which issues get a comment
 
-- Closed by a merged pull request of this release: a closing keyword such as `Closes #12`, or a link made in the
-  pull request's sidebar. A plain mention does not count.
+- Linked to a merged pull request of this release: a closing keyword such as `Closes #12` in the pull request's
+  description, or a link made in its sidebar. A keyword only in a commit message closes the issue but links no
+  pull request, so it gets no comment. Neither does a plain mention.
 - Closed as completed, in this repository.
 - Not opened by a bot, an owner, a member or a collaborator. GitHub reports a private organization member as a
   contributor to the workflow token, so such a member still gets the comment.
 
 The range starts at the newest published release before this one. A stable release skips pre-releases, so an issue
-announced in a beta is announced again. The first release comments on nothing. Running the action twice posts
-nothing twice.
+announced in a beta is announced again; where only pre-releases came before it, the range starts at the oldest of
+them. Only tags with the same text before the version are compared, so `cli-v2.0.0` and `lib-v1.3.0` keep
+separate ranges. The first release comments on nothing. Running the action twice posts nothing twice.
 
 ## Inputs
 

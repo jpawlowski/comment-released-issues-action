@@ -52,7 +52,7 @@ range() {
 run() {
     TAG="$1" GITHUB_REPOSITORY=owner/repo GITHUB_OUTPUT="${FAKE_GH}/output" \
         COMMENT="Out: {release_link}" PRERELEASE_COMMENT="Beta {tag}" \
-        PATH="${ROOT}/test/bin:${PATH}" bash "${ROOT}/comment.sh" >"${FAKE_GH}/log" 2>&1
+        PATH="${ROOT}/test/bin:${PATH}" "${BASH_UNDER_TEST:-bash}" "${ROOT}/comment.sh" >"${FAKE_GH}/log" 2>&1
 }
 
 posted() {
@@ -76,7 +76,8 @@ commit aaa "$(issue 2)" \
     "$(issue 4 '{"author": {"__typename": "Bot"}}')" \
     "$(issue 5 '{"stateReason": "NOT_PLANNED"}')" \
     "$(issue 6 '{"state": "OPEN", "stateReason": null}')" \
-    "$(issue 7 '{"repository": {"nameWithOwner": "other/repo"}}')"
+    "$(issue 7 '{"repository": {"nameWithOwner": "other/repo"}}')" \
+    "$(issue 8 '{"stateReason": "DUPLICATE"}')"
 commit bbb "$(issue 2)"
 run v1.0.1
 check "only issues users reported and that are resolved" "2" "$(posted)"
@@ -113,5 +114,46 @@ range v1.0.0 v1.0.1 aaa
 commit aaa "$(issue 2)"
 DRY_RUN=true run v1.0.1
 check "a dry run posts nothing" "" "$(posted)"
+
+fresh
+releases v1.0.0 v1.0.0-beta.2:pre v1.0.0-beta.1:pre
+range v1.0.0-beta.2 v1.0.0 bbb
+range v1.0.0-beta.1 v1.0.0 aaa bbb
+commit aaa "$(issue 2)"
+commit bbb "$(issue 3)"
+run v1.0.0
+check "a stable release after only pre-releases starts at the oldest" "2 3" "$(posted)"
+
+fresh
+releases lib-v1.1.0 cli-v2.0.0 lib-v1.0.0
+range lib-v1.0.0 lib-v1.1.0 aaa
+range cli-v2.0.0 lib-v1.1.0 bbb
+commit aaa "$(issue 2)"
+commit bbb "$(issue 3)"
+run lib-v1.1.0
+check "another component's release does not start the range" "2" "$(posted)"
+
+fresh
+releases v1.0.2 v1.0.1 v1.0.0
+range v1.0.0 v1.0.2 aaa
+commit aaa "$(issue 2)"
+status=0
+FAKE_FAIL="v1.0.1...v1.0.2" run v1.0.2 || status=$?
+check "a failed comparison stops instead of reaching further back" "1:" "${status}:$(posted)"
+
+fresh
+releases v1.0.1 v1.0.0
+range v1.0.0 v1.0.1 aaa
+commit aaa "$(issue 2)"
+status=0
+DRY_RUN=yes run v1.0.1 || status=$?
+check "an unknown dry-run value posts nothing" "1:" "${status}:$(posted)"
+
+fresh
+releases v1.0.1 v1.0.0
+range v1.0.0 v1.0.1 aaa
+commit aaa "$(issue 2 '{"authorAssociation": "OWNER"}')"
+SKIP_ASSOCIATIONS=owner run v1.0.1
+check "associations are matched in any case" "" "$(posted)"
 
 exit "$((failures > 0))"

@@ -23,10 +23,23 @@ while (($#)); do
     shift
 done
 
+if [[ -n "${FAKE_FAIL:-}" && "${path}" == *"${FAKE_FAIL}" ]]; then
+    echo "gh: Server Error (HTTP 502)" >&2
+    exit 1
+fi
+
 case "${path}" in
 graphql) jq -r "${filter}" "${FAKE_GH}/commit-${oid}.json" ;;
 */releases) jq -r "${filter}" "${FAKE_GH}/releases.json" ;;
-*/compare/*) jq -r "${filter}" "${FAKE_GH}/compare-${path##*/}.json" ;;
+*/compare/*)
+    # A pair no test laid out is a release that is not behind the tag, which GitHub answers, not an error.
+    file="${FAKE_GH}/compare-${path##*/}.json"
+    if [[ -f "${file}" ]]; then
+        jq -r "${filter}" "${file}"
+    else
+        echo '{"status": "behind", "commits": []}' | jq -r "${filter}"
+    fi
+    ;;
 */comments)
     number="${path%/comments}"
     number="${number##*/}"
