@@ -29,6 +29,7 @@ test("comments on and labels exactly the reporter's resolved issues, once", asyn
     [2, 1, ["released"]], // closed by a commit message
     [3, 0, []], // reported by the maintainer
     [4, 0, []], // only mentioned
+    [6, 0, []], // closed by a commit that was reverted
   ]) {
     const issue = await api(`/issues/${number}`);
     assert.equal(issue.comments, comments, `comments on #${number}`);

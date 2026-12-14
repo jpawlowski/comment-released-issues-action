@@ -76,6 +76,15 @@ export function fakeGitHub({ releases, ranges = {}, commits = {}, pullFiles = {}
         })),
       });
     }
+    const [, of] = path.match(/^pulls\/(\d+)\/commits$/) ?? [];
+    if (of) {
+      return reply(
+        200,
+        Object.keys(commits)
+          .filter((sha) => commits[sha].pulls?.[of])
+          .map((sha) => ({ sha })),
+      );
+    }
     const [, pull] = path.match(/^pulls\/(\d+)\/files$/) ?? [];
     if (pull) {
       const files = pullFiles[pull] ?? Object.values(commits).flatMap((c) => (c.pulls?.[pull] ? (c.files ?? []) : []));

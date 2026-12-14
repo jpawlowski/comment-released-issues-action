@@ -27,6 +27,8 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
   };
   const names = (files) => files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
   shared.pullFiles = async (number) => names(await client.pages(`${base}/pulls/${number}/files?${size}`));
+  shared.pullCommits = async (number) =>
+    (await client.pages(`${base}/pulls/${number}/commits?${size}`)).map((commit) => commit.sha);
   const basehead = (from, to) => `${encodeURIComponent(from)}...${encodeURIComponent(to)}`;
 
   return provider === "gitea" ? gitea() : github();

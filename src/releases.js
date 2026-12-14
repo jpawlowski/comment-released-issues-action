@@ -53,14 +53,34 @@ const HIDDEN = [
   /<!--[\s\S]*?(?:-->|$)/g,
   // A backtick fence has no backtick behind it on its line; that would be inline code.
   /^[ \t]*(?:(`{3,})(?=[^`\n]*$)|(~{3,}))[\s\S]*?(?:^[ \t]*\1\2[`~]*[ \t]*$|(?![\s\S]))/gm,
-  // An indented block follows a blank line; an indented list item is part of its list.
-  /(?<=^|\n[ \t]*\n)(?:(?: {4}|\t)(?![ \t]*(?:[-*+]|\d+\.) ).*(?:\n|$))+/g,
   /`[^`\n]*`/g,
 ];
 
+/** The text without its indented code blocks: indented lines after a blank one, outside of a list. */
+function withoutIndentedCode(text) {
+  let inList = false;
+  let blank = true;
+  let code = false;
+  return text
+    .split("\n")
+    .filter((line) => {
+      if (line.trim() === "") {
+        blank = true;
+        return true;
+      }
+      const indented = /^(?: {4}|\t)/.test(line);
+      code = indented && !inList && (blank || code);
+      if (!indented) inList = /^ {0,3}(?:[-*+]|\d+[.)]) /.test(line);
+      blank = false;
+      return !code;
+    })
+    .join("\n");
+}
+
 /** The issues of this repository that a commit message or pull request description closes by keyword. */
 export function closingReferences(text, { repository, webUrl }) {
-  const visible = HIDDEN.reduce((rest, pattern) => rest.replace(pattern, ""), String(text ?? ""));
+  const unix = String(text ?? "").replaceAll("\r\n", "\n");
+  const visible = withoutIndentedCode(HIDDEN.reduce((rest, pattern) => rest.replace(pattern, ""), unix));
   const own = repository.toLowerCase();
   const url = `${webUrl}/${own}/issues/`.toLowerCase();
   const numbers = [];
@@ -77,22 +97,29 @@ export function closingReferences(text, { repository, webUrl }) {
 }
 
 /**
- * The ids of the commits that a later commit of the list took back; the list is oldest first. A revert that is
- * itself reverted takes back nothing.
+ * The commits of the list that another one took back, each with the id of that revert. A revert that is itself
+ * reverted takes back nothing. The order of the list does not matter: GitHub sends oldest first, Gitea newest.
  */
 export function revertedCommits(commits) {
-  const named = [];
-  const reverted = new Set();
-  for (const { sha, message } of [...commits].reverse()) {
-    if (named.some((prefix) => sha.startsWith(prefix))) reverted.add(sha);
-    else named.push(...[...message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map((match) => match[1]));
-  }
-  return reverted;
+  const reverts = commits.map((commit) => ({
+    sha: commit.sha,
+    names: [...commit.message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map((match) => match[1]),
+  }));
+  const found = new Map();
+  const revertOf = (sha) => {
+    if (!found.has(sha)) {
+      found.set(sha, undefined);
+      const by = reverts.find((r) => r.names.some((name) => sha.startsWith(name)) && !revertOf(r.sha));
+      found.set(sha, by?.sha);
+    }
+    return found.get(sha);
+  };
+  return new Map(commits.filter(({ sha }) => revertOf(sha)).map(({ sha }) => [sha, revertOf(sha)]));
 }
 
 /** A commit message as far as it speaks for itself: the subject of a revert only quotes what it takes back. */
 export function ownWords(message) {
-  return message.replace(/^Revert ".*/, "");
+  return message.replace(/^(?:Revert "|revert(?:\([^)\n]*\))?!?:).*/, "");
 }
 
 /** Directories as the input writes them, "" for the whole repository. */

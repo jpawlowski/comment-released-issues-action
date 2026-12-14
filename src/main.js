@@ -148,8 +148,22 @@ async function changes({ forge, settings, commits, paths, problem }) {
   const pulls = [];
   const issues = new Set();
   const texts = [];
+  // What was taken back closes nothing, neither by itself nor through the pull request that brought it.
+  const dead = new Set(reverted.keys());
   for (const [number, pull] of await forge.linked(commits, problem)) {
-    if (pull.shas.some((sha) => reverted.has(sha))) continue;
+    const own = new Set(pull.shas);
+    if (reverted.size > 0) {
+      try {
+        for (const sha of await forge.pullCommits(number)) own.add(sha);
+      } catch (error) {
+        problem(`Could not read the commits of #${number}: ${error.message}`);
+      }
+    }
+    // A revert inside the same pull request is part of its work, not the end of it.
+    if ([...own].some((sha) => reverted.has(sha) && !own.has(reverted.get(sha)))) {
+      for (const sha of own) dead.add(sha);
+      continue;
+    }
     if (!(await belongs(`#${number}`, () => forge.pullFiles(number)))) continue;
     pulls.push(number);
     for (const issue of pull.issues) issues.add(issue);
@@ -157,7 +171,7 @@ async function changes({ forge, settings, commits, paths, problem }) {
   }
   if (settings.commitKeywords) {
     for (const commit of commits) {
-      if (reverted.has(commit.sha) || (commit.merge && paths.length > 0)) continue;
+      if (dead.has(commit.sha) || (commit.merge && paths.length > 0)) continue;
       const message = ownWords(commit.message);
       if (closingReferences(message, settings).length === 0) continue;
       if (await belongs(`commit ${commit.sha}`, () => forge.files(commit.sha))) texts.push(message);

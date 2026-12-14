@@ -309,7 +309,7 @@ test("a reverted pull request is not announced", async () => {
     releases: [release("v1.0.1"), release("v1.0.0")],
     ranges: { "v1.0.0...v1.0.1": ["aaaaaaa1", "bbbbbbb2", "ccccccc3"] },
     commits: {
-      aaaaaaa1: { message: "fix: a", pulls: { 9: [2] } },
+      aaaaaaa1: { message: "fix: a, fixes #2", pulls: { 9: [2] } },
       bbbbbbb2: { message: "Merge pull request #9", parents: 2, pulls: { 9: [2] } },
       ccccccc3: { message: 'Revert "a"\n\nThis reverts commit bbbbbbb2, reversing changes made to x.' },
     },
@@ -323,4 +323,19 @@ test("a label that failed alone is not counted", async () => {
   const server = simple({}, { fail: "/issues/2/labels" });
   const result = await server.action({ tag: "v1.0.1", comment: "", "add-labels": "released" });
   assert.equal(result.outputs.count, "0");
+});
+
+test("a revert within a pull request leaves the pull request", async () => {
+  const server = fakeGitHub({
+    releases: [release("v1.0.1"), release("v1.0.0")],
+    ranges: { "v1.0.0...v1.0.1": ["aaaaaaa1", "bbbbbbb2", "ccccccc3"] },
+    commits: {
+      aaaaaaa1: { message: "wip", pulls: { 9: [2] } },
+      bbbbbbb2: { message: 'Revert "wip"\n\nThis reverts commit aaaaaaa1.', pulls: { 9: [2] } },
+      ccccccc3: { message: "fix: a", pulls: { 9: [2] } },
+    },
+    issues: { 2: issue(2) },
+  });
+  await server.action({ tag: "v1.0.1" });
+  assert.deepEqual(server.commented(), [2]);
 });

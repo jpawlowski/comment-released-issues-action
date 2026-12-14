@@ -41,12 +41,24 @@ test("a nested list item and inline backticks hide nothing", () => {
   assert.deepEqual(closingReferences("```foo``` breaks\nfixes #4", where), [4]);
 });
 
-test("a revert takes back what it names, unless it is reverted itself", () => {
+test("a revert takes back what it names, unless it is reverted itself, in either order", () => {
   const revert = (sha) => `Revert "x"\n\nThis reverts commit ${sha}, reversing changes made to abc.`;
   const list = (...messages) => messages.map((message, i) => ({ sha: `${i}`.repeat(10), message }));
-  assert.deepEqual([...revertedCommits(list("fix: a", revert("0000000000")))], ["0000000000"]);
-  assert.deepEqual([...revertedCommits(list("fix: a", revert("0000000000"), revert("1111111111")))], ["1111111111"]);
-  assert.deepEqual([...revertedCommits(list("Revert to the old timeout"))], []);
+  const dead = (commits) => [commits, [...commits].reverse()].map((c) => [...revertedCommits(c).keys()]);
+  const [a, b] = ["0000000000", "1111111111"];
+  assert.deepEqual(dead(list("fix: a", revert(a))), [[a], [a]]);
+  assert.deepEqual(dead(list("fix: a", revert(a), revert(b))), [[b], [b]]);
+  assert.deepEqual(dead(list("Revert to the old timeout")), [[], []]);
+});
+
+for (const text of ["Example:\r\n\r\n    closes #1", "Example:\n\n    - closes #1"]) {
+  test(`${JSON.stringify(text)} closes nothing`, () => {
+    assert.deepEqual(closingReferences(text, where), []);
+  });
+}
+
+test("a conventional revert's subject closes nothing", () => {
+  assert.deepEqual(closingReferences(ownWords("revert(ui)!: fix: a, fixes #1"), where), []);
 });
 
 test("the quoted subject of a revert closes nothing, its body does", () => {

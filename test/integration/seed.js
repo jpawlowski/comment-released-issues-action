@@ -50,10 +50,17 @@ export async function seed({ url, ownerToken, reporterToken }) {
   }
   await file("b.txt", "fix: add b\n\nfixes #2");
   // The server closes what a pushed commit names a moment later.
-  for (let attempt = 1; (await owner("GET", `/repos/${repo}/issues/2`)).state !== "closed"; attempt++) {
-    if (attempt === 40) throw new Error("issue #2 was not closed by the commit message");
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
+  const closed = async (number) => {
+    for (let attempt = 1; (await owner("GET", `/repos/${repo}/issues/${number}`)).state !== "closed"; attempt++) {
+      if (attempt === 40) throw new Error(`issue #${number} was not closed by the commit message`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  };
+  await closed(2);
+  await open(reporterToken, "closed by a commit that was reverted");
+  const added = await file("c.txt", "fix: add c\n\nfixes #6");
+  await file("d.txt", `Revert "fix: add c"\n\nThis reverts commit ${added.commit.sha}.`);
+  await closed(6);
   await release("v1.1.0");
 
   return { repository: repo, api: (path) => owner("GET", `/repos/${repo}${path}`) };
