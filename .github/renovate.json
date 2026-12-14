@@ -1,4 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":semanticCommits"]
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":semanticCommits"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The server images of the integration test",
+      "managerFilePatterns": ["/^test/integration/run\\.sh$/"],
+      "matchStrings": [" (?<depName>[\\w./-]+/(?:forgejo|gitea)):(?<currentValue>\\d+\\.\\d+\\.\\d+) "],
+      "datasourceTemplate": "docker"
+    }
+  ]
 }

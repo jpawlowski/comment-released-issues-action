@@ -1,4 +1,5 @@
 ---
+
 name: Feature
 about: Something the action should do
 labels: enhancement
