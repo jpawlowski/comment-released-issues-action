@@ -170,4 +170,18 @@ commit aaa "$(issue 2)"
 run 2026-12-14
 check "date tags compare" "2" "$(posted)"
 
+fresh
+releases 2026-12-14.1 2026-12-14
+range 2026-12-14 2026-12-14.1 aaa
+commit aaa "$(issue 2)"
+run 2026-12-14.1
+check "a suffixed date tag stays on the same line" "2" "$(posted)"
+
+fresh
+releases s3-v2-rc1:pre s3-v1
+range s3-v1 s3-v2-rc1 aaa
+commit aaa "$(issue 2)"
+run s3-v2-rc1
+check "a suffixed integer version stays on the same line" "2" "$(posted)"
+
 exit "$((failures > 0))"

@@ -73,8 +73,8 @@ fi
 
 # The part of a tag before its version: releases of one component compare only with each other.
 line() {
-    # A dotted version with whatever follows it, else a trailing number or date such as "v2" or "2026-12-14".
-    sed -E -e 's/[0-9]+\.[0-9]+.*$//' -e t -e 's/[0-9]+([-.][0-9]+)*$//' <<<"$1"
+    # The version starts at the first number that stands on its own or behind a lone "v" or "r".
+    sed -E 's/(^|[^[:alnum:]])([vr]?)[0-9].*$/\1\2/' <<<"$1"
 }
 
 # The newest published release behind TAG. A stable release looks past pre-releases, so an issue announced in
