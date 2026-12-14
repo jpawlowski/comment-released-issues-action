@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - main
+  # The release workflow dispatches this for the release pull request, whose own events start no workflow.
+  workflow_dispatch:
 
 permissions: {}
 
@@ -13,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: check
+  lint:
+    name: Lint and secret scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -29,7 +31,82 @@ jobs:
       - name: Set up the pinned tools
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
 
-      - name: Lint, scan and test
+      - name: Lint
         env:
           GH_TOKEN: ${{ github.token }}
-        run: script/check
+        run: script/check lint
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+            bash: /bin/bash # 3.2, what a composite step may get on macOS
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the pinned tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: bats jq
+
+      - name: Test
+        env:
+          BASH_UNDER_TEST: ${{ matrix.bash }}
+        run: script/check test
+
+  # The action as a user runs it, against the real API. A dry run, so it posts nothing.
+  integration:
+    name: Integration (dry run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the action
+        id: run
+        uses: ./ # zizmor: ignore[self-repository] actionlint does not know the $/ form yet
+        with:
+          repository: jpawlowski/hass.tibber_prices
+          tag: v1.0.0
+          dry-run: "true"
+
+      - name: Check the outputs
+        env:
+          PREVIOUS: ${{ steps.run.outputs.previous-tag }}
+          COUNT: ${{ steps.run.outputs.count }}
+          ISSUES: ${{ steps.run.outputs.issues }}
+        run: |
+          [[ "${PREVIOUS}" == v0.40.0 ]] || { echo "::error::previous-tag is '${PREVIOUS}'"; exit 1; }
+          jq -e --argjson count "${COUNT}" 'length == $count' <<<"${ISSUES}"
+
+  # The one check the branch rule requires, so that the jobs above can change without touching the rule.
+  check:
+    name: check
+    if: always()
+    needs: [lint, test, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: All jobs succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<<"${NEEDS}"

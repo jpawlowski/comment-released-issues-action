@@ -10,6 +10,9 @@ inputs:
   tag:
     description: Tag of the published release. Defaults to the release of a `release` event.
     default: ${{ github.event.release.tag_name }}
+  repository:
+    description: Repository of the release and its issues, as owner/name
+    default: ${{ github.repository }}
   github-token:
     description: Token with issues write, contents read and pull-requests read
     default: ${{ github.token }}
@@ -28,8 +31,14 @@ inputs:
 
 outputs:
   issues:
-    description: Space-separated numbers of the issues commented on
+    description: JSON array of the issue numbers commented on, or listed in a dry run
     value: ${{ steps.comment.outputs.issues }}
+  count:
+    description: How many issues that are
+    value: ${{ steps.comment.outputs.count }}
+  previous-tag:
+    description: Tag the range started at; empty when there was none
+    value: ${{ steps.comment.outputs.previous-tag }}
 
 runs:
   using: composite
@@ -38,9 +47,10 @@ runs:
       shell: bash
       env:
         TAG: ${{ inputs.tag }}
+        REPOSITORY: ${{ inputs.repository }}
         GH_TOKEN: ${{ inputs.github-token }}
         COMMENT: ${{ inputs.comment }}
         PRERELEASE_COMMENT: ${{ inputs.prerelease-comment }}
         SKIP_ASSOCIATIONS: ${{ inputs.skip-author-associations }}
         DRY_RUN: ${{ inputs.dry-run }}
-      run: bash "${GITHUB_ACTION_PATH}/comment.sh"
+      run: bash "${GITHUB_ACTION_PATH}/src/comment.sh"

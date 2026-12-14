@@ -1,5 +1,6 @@
 [tools]
 actionlint = "1.7.12"
+bats = "1.14.0"
 betterleaks = "1.10.1"
 jq = "1.8.2"
 shellcheck = "0.12.0"
