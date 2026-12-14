@@ -53,11 +53,13 @@ const KEYWORD =
 const HIDDEN = new RegExp(
   [
     /^ {0,3}<!--[\s\S]*?(?:-->|(?![\s\S]))/,
-    /<!--[\s\S]*?-->/,
+    // Bounded, so that many openings without a closing cannot make the scan quadratic.
+    /<!--[\s\S]{0,4000}?-->/,
     // A backtick fence has no backtick behind it on its line; that would be inline code.
     /^[ \t]*(?:(`{3,})(?=[^`\n]*$)|(~{3,}))[\s\S]*?(?:^[ \t]*\1\2[`~]*[ \t]*$|(?![\s\S]))/,
-    // A code span ends at the next run of as many backticks, on the same or a following line of the paragraph.
-    /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\3(?!`)/,
+    // A code span ends at the next run of as many backticks, within its paragraph: a blank line, a fence, a heading,
+    // a list item or a quote ends the paragraph, and a backslash before the first backtick keeps it plain.
+    /(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*(?:\n|`{3,}|~{3,}|#{1,6}\s|[-*+]\s|\d+[.)]\s|>))[\s\S])*?(?<!`)\3(?!`)/,
   ]
     .map((pattern) => pattern.source)
     .join("|"),
@@ -96,7 +98,7 @@ function visible(text) {
 
 /** The pull requests of this repository that a description takes back, as GitHub's Revert button words it. */
 export function revertedPulls(text, { repository }) {
-  return [...visible(text).matchAll(/^Reverts (?:([\w.-]+\/[\w.-]+))?#(\d+)/gm)]
+  return [...visible(text).matchAll(/^[ \t>*-]{0,6}reverts (?:([\w.-]+\/[\w.-]+))?#(\d+)/gim)]
     .filter(([, name]) => !name || name.toLowerCase() === repository.toLowerCase())
     .map(([, , number]) => Number(number));
 }

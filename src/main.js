@@ -25,6 +25,13 @@ const TRUSTED = ["OWNER", "MEMBER", "COLLABORATOR"];
 
 const isBot = (user) => user?.type === "Bot" || user?.login?.endsWith("[bot]") || BOTS.includes(user?.login);
 
+/** The address of the web interface behind an API address: GitHub Enterprise Server, Gitea and Forgejo, or api.<host>. */
+export function webAddress(apiUrl) {
+  const url = apiUrl.replace(/\/+$/, "");
+  const root = url.replace(/\/api\/v\d+$/, "");
+  return root === url ? root.replace("//api.", "//") : root;
+}
+
 function readSettings(runner) {
   const { env } = runner;
   const flag = (name, fallback) => {
@@ -66,9 +73,7 @@ function readSettings(runner) {
     apiUrl,
     graphqlUrl: (!runner.input("api-url") && env.GITHUB_GRAPHQL_URL) || `${apiUrl.replace(/\/(v3\/?)?$/, "")}/graphql`,
     // Where the issues of an address in a commit message have to be, to be the ones commented on.
-    webUrl: elsewhere
-      ? apiUrl.replace(/\/api\/v\d+\/?$/, "").replace("//api.github.com", "//github.com")
-      : env.GITHUB_SERVER_URL || "https://github.com",
+    webUrl: elsewhere ? webAddress(apiUrl) : env.GITHUB_SERVER_URL || "https://github.com",
     comment: runner.input("comment"),
     prereleaseComment: runner.input("prerelease-comment"),
     pullRequestComment: runner.input("pull-request-comment"),

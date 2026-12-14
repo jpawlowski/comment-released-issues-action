@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closingReferences, directory, ownWords, parseTags, releaseLine, revertedCommits } from "../src/releases.js";
+import {
+  closingReferences,
+  directory,
+  ownWords,
+  parseTags,
+  releaseLine,
+  revertedCommits,
+  revertedPulls,
+} from "../src/releases.js";
 
 const where = { repository: "Owner/Repo", webUrl: "https://git.example.org" };
 
@@ -108,3 +116,22 @@ for (const text of [
   "A stray ` here.\n\nFixes #3 and another ` there",
 ])
   test(`${JSON.stringify(text)} closes #3`, () => assert.deepEqual(closingReferences(text, where), [3]));
+
+test("a stray backtick does not pair with one inside a fence", () => {
+  assert.deepEqual(closingReferences("the ` char\n```\nfoo ` bar\nCloses #5\n```", where), []);
+  assert.deepEqual(closingReferences("a stray ` here\n- item `x`\nCloses #5", where), [5]);
+  assert.deepEqual(closingReferences("escaped \\`x\nCloses #5 and `y`", where), [5]);
+});
+
+test("many openings of a comment are scanned in reasonable time", () => {
+  const started = Date.now();
+  assert.deepEqual(closingReferences(`${"x<!--".repeat(13000)}\nCloses #5`, where), [5]);
+  assert.ok(Date.now() - started < 2000);
+});
+
+test("a pull request that is taken back, in any case and as a list item", () => {
+  for (const text of ["Reverts owner/repo#5", "reverts #5", "> - Reverts Owner/Repo#5", "x\n\nReverts #5\n"]) {
+    assert.deepEqual(revertedPulls(text, where), [5], text);
+  }
+  assert.deepEqual(revertedPulls("Reverts other/repo#5\nSee Reverts #6\n`Reverts #7`", where), []);
+});

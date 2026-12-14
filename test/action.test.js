@@ -350,6 +350,19 @@ for (const [bodies, expected] of [
     assert.deepEqual(server.commented(), expected);
   });
 
+test("a web address follows from the address of the API", async () => {
+  const { webAddress } = await import("../src/main.js");
+  for (const [api, web] of [
+    ["https://api.github.com/", "https://github.com"],
+    ["https://api.acme.ghe.com", "https://acme.ghe.com"],
+    ["https://ghes.example.org/api/v3/", "https://ghes.example.org"],
+    ["https://git.example.org/api/v1", "https://git.example.org"],
+    ["https://api.example.org/api/v1", "https://api.example.org"],
+  ]) {
+    assert.equal(webAddress(api), web, api);
+  }
+});
+
 test("on another server, an address in a commit message points at that server", async () => {
   const server = fakeGitHub({
     releases: [release("v1.0.1"), release("v1.0.0")],
