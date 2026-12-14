@@ -37,13 +37,13 @@ case "${path}" in
 graphql) jq -r "${filter}" "${FAKE_GH}/commit-${oid}.json" ;;
 */releases) jq -r "${filter}" "${FAKE_GH}/releases.json" ;;
 */compare/*)
-    # A pair no test laid out is a release that is not behind the tag, which GitHub answers, not an error.
+    # A pair no test laid out shares no history, which GitHub answers with a 404.
     file="${FAKE_GH}/compare-${path##*/}.json"
-    if [[ -f "${file}" ]]; then
-        jq -r "${filter}" "${file}"
-    else
-        echo '{"status": "behind", "commits": []}' | jq -r "${filter}"
+    if [[ ! -f "${file}" ]]; then
+        echo "gh: Not Found (HTTP 404)" >&2
+        exit 1
     fi
+    jq -r "${filter}" "${file}"
     ;;
 */comments)
     number="${path%/comments}"

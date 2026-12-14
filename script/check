@@ -6,9 +6,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-scripts=(comment.sh script/check test/run.sh test/bin/gh)
-shellcheck "${scripts[@]}"
-shfmt -i 4 -d "${scripts[@]}"
+shfmt -f . | xargs shellcheck
+shfmt -d .
 actionlint
 zizmor --quiet action.yml .github/workflows
 betterleaks git --no-banner .

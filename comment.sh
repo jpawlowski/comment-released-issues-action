@@ -2,21 +2,18 @@
 
 # Comment on the issues that the pull requests of a release closed.
 #
-# Reads TAG, GH_TOKEN, GITHUB_REPOSITORY, GITHUB_SERVER_URL, COMMENT, PRERELEASE_COMMENT, SKIP_ASSOCIATIONS
-# and DRY_RUN. Everything comes from the API, so no checkout is needed.
+# Reads TAG, GH_TOKEN, GITHUB_REPOSITORY, COMMENT, PRERELEASE_COMMENT, SKIP_ASSOCIATIONS and DRY_RUN.
+# Their defaults are in action.yml. Everything comes from the API, so no checkout is needed.
 #
 # A release that cannot be found is an error. A single commit or issue that cannot be read or commented on is a
 # warning: the release is already out.
 
 set -euo pipefail
 
-TAG="${TAG:?Set the tag input, or run this action on a release event}"
-export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:?}"
-SKIP_ASSOCIATIONS="$(tr '[:lower:]' '[:upper:]' <<<"${SKIP_ASSOCIATIONS-OWNER,MEMBER,COLLABORATOR}")"
+: "${TAG:?Set the tag input, or run this action on a release event}"
+: "${GITHUB_REPOSITORY:?}" "${COMMENT:?}" "${PRERELEASE_COMMENT:?}" "${SKIP_ASSOCIATIONS?}" "${DRY_RUN:?}"
 export SKIP_ASSOCIATIONS
-COMMENT="${COMMENT:?}"
-PRERELEASE_COMMENT="${PRERELEASE_COMMENT:?}"
-DRY_RUN="$(tr '[:upper:]' '[:lower:]' <<<"${DRY_RUN:-false}")"
+DRY_RUN="$(tr '[:upper:]' '[:lower:]' <<<"${DRY_RUN}")"
 # A comment cannot be taken back, so a value that is neither of the two stops the run.
 if [[ "${DRY_RUN}" != true && "${DRY_RUN}" != false ]]; then
     echo "::error::dry-run must be true or false, not ${DRY_RUN}"
@@ -54,16 +51,18 @@ FILTER='.data.repository.object.associatedPullRequests.nodes[]?
   | select(.repository.nameWithOwner == env.GITHUB_REPOSITORY)
   | select(.state == "CLOSED" and (.stateReason == "COMPLETED" or .stateReason == null))
   | select(.author.__typename != "Bot")
-  | select(.authorAssociation as $a | env.SKIP_ASSOCIATIONS | split(",") | map(gsub("\\s"; "")) | index($a) | not)
+  | select(.authorAssociation as $a | env.SKIP_ASSOCIATIONS | ascii_upcase | gsub("\\s"; "") | split(",") | index($a) | not)
   | .number'
 
 releases="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-    --jq '.[] | select(.draft | not) | [.tag_name, .prerelease] | @tsv')"
+    --jq '.[] | select(.draft | not) | [.tag_name, .prerelease, .html_url] | @tsv')"
 
 prerelease=""
-while IFS=$'\t' read -r name flag; do
+url=""
+while IFS=$'\t' read -r name flag page; do
     if [[ "${name}" == "${TAG}" ]]; then
         prerelease="${flag}"
+        url="${page}"
     fi
 done <<<"${releases}"
 if [[ -z "${prerelease}" ]]; then
@@ -74,34 +73,33 @@ fi
 # The part of a tag before its version: releases of one component compare only with each other.
 line() {
     # The version starts at the first number that stands on its own or behind a lone "v" or "r".
-    sed -E 's/(^|[^[:alnum:]])([vr]?)[0-9].*$/\1\2/' <<<"$1"
+    sed -E 's/(^|[^[:alnum:]])[vr]?[0-9].*$/\1/' <<<"$1"
 }
 
 # The newest published release behind TAG. A stable release looks past pre-releases, so an issue announced in
 # a pre-release is announced once more when the change reaches everyone. Where only pre-releases came before,
 # the range starts at the oldest of them.
 base=""
-oldest=""
 errors="$(mktemp)"
 trap 'rm -f "${errors}"' EXIT
-while IFS=$'\t' read -r candidate flag; do
-    [[ -n "${candidate}" && "${candidate}" != "${TAG}" ]] || continue
-    [[ "$(line "${candidate}")" == "$(line "${TAG}")" ]] || continue
+tag_line="$(line "${TAG}")"
+while IFS=$'\t' read -r candidate flag _; do
+    [[ "${candidate}" != "${TAG}" && "$(line "${candidate}")" == "${tag_line}" ]] || continue
     # Only "no common history" rules a release out. Any other failure would move the range further back.
-    if ! status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${candidate}...${TAG}?per_page=1" \
+    # Page 2 leaves out the changed files, which the first page always carries.
+    if ! status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${candidate}...${TAG}?per_page=1&page=2" \
         --jq .status 2>"${errors}")"; then
         grep -q "HTTP 404" "${errors}" && continue
         echo "::error::Could not compare ${candidate} with ${TAG}: $(cat "${errors}")"
         exit 1
     fi
     [[ "${status}" == ahead ]] || continue
+    base="${candidate}"
+    # A pre-release on the way to a stable one is kept only until something better turns up.
     if [[ "${prerelease}" == true || "${flag}" == false ]]; then
-        base="${candidate}"
         break
     fi
-    oldest="${candidate}"
 done <<<"${releases}"
-base="${base:-${oldest}}"
 
 if [[ -z "${base}" ]]; then
     echo "::notice::No published release before ${TAG}: nothing to compare with, no comments"
@@ -121,7 +119,7 @@ while read -r sha; do
     fi
 done <<<"${commits}"
 
-link="[${TAG}](${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/releases/tag/${TAG})"
+link="[${TAG}](${url})"
 if [[ "${prerelease}" == true ]]; then
     text="${PRERELEASE_COMMENT}"
 else

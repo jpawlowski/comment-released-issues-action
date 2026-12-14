@@ -34,11 +34,9 @@ commit() {
 
 # The releases, newest first, as tag[:pre] words.
 releases() {
-    local entry
-    for entry in "$@"; do
-        jq -cn --arg tag "${entry%:pre}" --argjson pre "$([[ ${entry} == *:pre ]] && echo true || echo false)" \
-            '{tag_name: $tag, prerelease: $pre, draft: false}'
-    done | jq -s . >"${FAKE_GH}/releases.json"
+    jq -n '[$ARGS.positional[] | rtrimstr(":pre") as $tag | {tag_name: $tag, prerelease: endswith(":pre"),
+        draft: false, html_url: "https://github.com/owner/repo/releases/tag/\($tag)"}]' \
+        --args "$@" >"${FAKE_GH}/releases.json"
 }
 
 # The commits between two tags.
@@ -51,7 +49,8 @@ range() {
 
 run() {
     TAG="$1" GITHUB_REPOSITORY=owner/repo GITHUB_OUTPUT="${FAKE_GH}/output" \
-        COMMENT="Out: {release_link}" PRERELEASE_COMMENT="Beta {tag}" \
+        COMMENT="Out: {release_link}" PRERELEASE_COMMENT="Beta {tag}" DRY_RUN="${DRY_RUN:-false}" \
+        SKIP_ASSOCIATIONS="${SKIP_ASSOCIATIONS-OWNER,MEMBER,COLLABORATOR}" \
         PATH="${ROOT}/test/bin:${PATH}" "${BASH_UNDER_TEST:-bash}" "${ROOT}/comment.sh" >"${FAKE_GH}/log" 2>&1
 }
 
@@ -66,6 +65,14 @@ posted() {
 fresh() {
     FAKE_GH="$(mktemp -d)"
     export FAKE_GH
+}
+
+# v1.0.1 after v1.0.0, with one commit that closed issue 2; $1 overrides its fields.
+one_issue() {
+    fresh
+    releases v1.0.1 v1.0.0
+    range v1.0.0 v1.0.1 aaa
+    commit aaa "$(issue 2 "${1:-}")"
 }
 
 fresh
@@ -108,10 +115,7 @@ status=0
 run v9.9.9 || status=$?
 check "an unknown tag fails" "1" "${status}"
 
-fresh
-releases v1.0.1 v1.0.0
-range v1.0.0 v1.0.1 aaa
-commit aaa "$(issue 2)"
+one_issue
 DRY_RUN=true run v1.0.1
 check "a dry run posts nothing" "" "$(posted)"
 
@@ -141,18 +145,12 @@ status=0
 FAKE_FAIL="v1.0.1...v1.0.2" run v1.0.2 || status=$?
 check "a failed comparison stops instead of reaching further back" "1:" "${status}:$(posted)"
 
-fresh
-releases v1.0.1 v1.0.0
-range v1.0.0 v1.0.1 aaa
-commit aaa "$(issue 2)"
+one_issue
 status=0
 DRY_RUN=yes run v1.0.1 || status=$?
 check "an unknown dry-run value posts nothing" "1:" "${status}:$(posted)"
 
-fresh
-releases v1.0.1 v1.0.0
-range v1.0.0 v1.0.1 aaa
-commit aaa "$(issue 2 '{"authorAssociation": "OWNER"}')"
+one_issue '{"authorAssociation": "OWNER"}'
 SKIP_ASSOCIATIONS=owner run v1.0.1
 check "associations are matched in any case" "" "$(posted)"
 
@@ -183,5 +181,12 @@ range s3-v1 s3-v2-rc1 aaa
 commit aaa "$(issue 2)"
 run s3-v2-rc1
 check "a suffixed integer version stays on the same line" "2" "$(posted)"
+
+fresh
+releases v1.5.0 1.4.0
+range 1.4.0 v1.5.0 aaa
+commit aaa "$(issue 2)"
+run v1.5.0
+check "adding a v to the tags keeps the line" "2" "$(posted)"
 
 exit "$((failures > 0))"
