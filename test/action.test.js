@@ -251,6 +251,26 @@ describe("monorepo", () => {
     assert.equal((await server.action({ tag: "b-v1.1.0" })).code, 1);
     assert.deepEqual(server.posted, []);
   });
+
+  test("a merge of the main branch does not pull a package's change into another", async () => {
+    const server = fakeGitHub({
+      releases: [release("b-v1.1.0"), release("a-v1.5.0"), release("b-v1.0.0")],
+      ranges: { "b-v1.0.0...b-v1.1.0": ["aaa", "bbb"] },
+      commits: {
+        aaa: { files: ["packages/a/x.js"], pulls: { 9: [1] } },
+        bbb: { message: "Merge main, fixes #1", parents: 2, files: ["packages/b/x.js"], pulls: { 9: [1] } },
+      },
+      pullFiles: { 9: ["packages/a/x.js"] },
+      issues: { 1: issue(1) },
+    });
+    await server.action({ tag: "b-v1.1.0", path: "./packages/b" });
+    assert.deepEqual(server.commented(), []);
+  });
+
+  test("one path cannot serve several tags", async () => {
+    const result = await monorepo().action({ tag: "b-v1.1.0 a-v1.5.0", path: "packages/b" });
+    assert.equal(result.code, 1);
+  });
 });
 
 describe("where the token goes and what gets written", () => {
@@ -282,4 +302,25 @@ describe("where the token goes and what gets written", () => {
     await run(fixed, { "add-labels": "released" });
     assert.deepEqual(fixed.posted, [{ number: 2, labels: ["released"] }]);
   });
+});
+
+test("a reverted pull request is not announced", async () => {
+  const server = fakeGitHub({
+    releases: [release("v1.0.1"), release("v1.0.0")],
+    ranges: { "v1.0.0...v1.0.1": ["aaaaaaa1", "bbbbbbb2", "ccccccc3"] },
+    commits: {
+      aaaaaaa1: { message: "fix: a", pulls: { 9: [2] } },
+      bbbbbbb2: { message: "Merge pull request #9", parents: 2, pulls: { 9: [2] } },
+      ccccccc3: { message: 'Revert "a"\n\nThis reverts commit bbbbbbb2, reversing changes made to x.' },
+    },
+    issues: { 2: issue(2) },
+  });
+  await server.action({ tag: "v1.0.1" });
+  assert.deepEqual(server.commented(), []);
+});
+
+test("a label that failed alone is not counted", async () => {
+  const server = simple({}, { fail: "/issues/2/labels" });
+  const result = await server.action({ tag: "v1.0.1", comment: "", "add-labels": "released" });
+  assert.equal(result.outputs.count, "0");
 });

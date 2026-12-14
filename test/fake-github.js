@@ -28,10 +28,11 @@ export const release = (tag, changes = {}) => ({
 
 /**
  * releases: newest first. ranges: "base...head" to commit ids; a pair not named shares no history.
- * commits: id to { message, pulls: { number: [linked issue numbers] } }. issues: number to issue.
+ * commits: id to { message, files, parents, pulls: { number: [linked issue numbers] } }. A pull request's files are
+ * those of its commits unless pullFiles names them. issues: number to issue.
  * fail: substring of "METHOD url" whose calls fail with 502.
  */
-export function fakeGitHub({ releases, ranges = {}, commits = {}, issues = {}, comments = {}, fail }) {
+export function fakeGitHub({ releases, ranges = {}, commits = {}, pullFiles = {}, issues = {}, comments = {}, fail }) {
   const posted = [];
   const calls = [];
   const reply = (status, data, headers = {}) =>
@@ -68,8 +69,20 @@ export function fakeGitHub({ releases, ranges = {}, commits = {}, issues = {}, c
       if (!ids) return reply(404, { message: "Not Found" });
       return reply(200, {
         status: "ahead",
-        commits: ids.map((sha) => ({ sha, commit: { message: commits[sha]?.message ?? sha } })),
+        commits: ids.map((sha) => ({
+          sha,
+          commit: { message: commits[sha]?.message ?? sha },
+          parents: Array(commits[sha]?.parents ?? 1).fill({}),
+        })),
       });
+    }
+    const [, pull] = path.match(/^pulls\/(\d+)\/files$/) ?? [];
+    if (pull) {
+      const files = pullFiles[pull] ?? Object.values(commits).flatMap((c) => (c.pulls?.[pull] ? (c.files ?? []) : []));
+      return reply(
+        200,
+        files.map((filename) => ({ filename })),
+      );
     }
     const [, number, action] = path.match(/^issues\/(\d+)(?:\/(\w+))?$/) ?? [];
     if (!number) return reply(404, { message: `unexpected ${path}` });

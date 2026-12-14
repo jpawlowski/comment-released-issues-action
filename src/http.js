@@ -38,14 +38,17 @@ export function createClient({
         const target = response.headers.get("location");
         throw new HttpError(method, url, response.status, `redirected to ${target}; use the current address and name`);
       }
+      const detail = await response.text();
       const reset = response.headers.get("x-ratelimit-remaining") === "0";
       const after = response.headers.get("retry-after");
-      const limited = response.status === 429 || (response.status === 403 && (after || reset));
+      // GitHub's secondary limit may come with neither header, only with this wording, and asks for a minute.
+      const secondary = response.status === 403 && /rate limit/i.test(detail);
+      const limited = response.status === 429 || (response.status === 403 && (after || reset)) || secondary;
       if (attempt >= 4 || !(limited || (read && response.status >= 500))) {
-        const detail = await response.text();
         throw new HttpError(method, url, response.status, detail.slice(0, 300));
       }
-      const wait = Number(after) || (reset ? Number(response.headers.get("x-ratelimit-reset")) - Date.now() / 1000 : 0);
+      let wait = Number(after) || (reset ? Number(response.headers.get("x-ratelimit-reset")) - Date.now() / 1000 : 0);
+      if (secondary && !wait) wait = 60;
       await sleep(Math.min(Math.max(wait, 2 ** attempt), 60) * 1000);
     }
   }

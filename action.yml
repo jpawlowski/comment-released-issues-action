@@ -15,8 +15,9 @@ inputs:
     default: ${{ github.event.release.tag_name }}
   path:
     description: >-
-      Directory of the released package in a monorepo, or several on separate lines: only commits that change it
-      count. "." is the whole repository. Taken from the outputs of release-please where tag gets those.
+      Directory of the released package in a monorepo, or several on separate lines: only pull requests and commits
+      that change it count. "." is the whole repository. Single tag only; taken from the outputs of release-please
+      where tag gets those.
     default: ""
   previous-tag:
     description: Where the range starts, instead of the previous published release

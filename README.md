@@ -74,7 +74,8 @@ with:
 ```
 
 A tag such as `ui@1.4.0` or `ui-v1.4.0` beside other release lines needs `path`; `.` says that the release holds
-the whole repository. Each commit of the range is read once to find its files.
+the whole repository. Set it from the first release on: until a second package has been released, nothing shows
+that the repository is a monorepo. A pull request counts if its own files are in `path`.
 
 ### Gitea and Forgejo
 

@@ -25,6 +25,8 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
     comment: (number, body) => client.post(`${base}/issues/${number}/comments`, { body }),
     addLabels: (number, labels) => client.post(`${base}/issues/${number}/labels`, { labels }),
   };
+  const names = (files) => files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
+  shared.pullFiles = async (number) => names(await client.pages(`${base}/pulls/${number}/files?${size}`));
   const basehead = (from, to) => `${encodeURIComponent(from)}...${encodeURIComponent(to)}`;
 
   return provider === "gitea" ? gitea() : github();
@@ -40,17 +42,16 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
       },
       async files(sha) {
         const pages = await client.pages(`${base}/commits/${sha}?per_page=100`, (d) => d.files ?? []);
-        return pages.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
+        return names(pages);
       },
       async commits(from, to) {
         const commits = await client.pages(`${base}/compare/${basehead(from, to)}?per_page=100`, (d) => d.commits);
-        return commits.map((c) => ({ sha: c.sha, message: c.commit.message }));
+        return commits.map((c) => ({ sha: c.sha, message: c.commit.message, merge: c.parents?.length > 1 }));
       },
-      /** The merged pull requests behind the commits and the issues linked to them. */
+      /** The merged pull requests behind the commits, each with the issues linked to it and its commits. */
       async linked(commits, warn) {
         const [owner, name] = repository.split("/");
-        const pulls = new Set();
-        const issues = new Set();
+        const pulls = new Map();
         for (let start = 0; start < commits.length; start += 50) {
           const batch = commits.slice(start, start + 50);
           const fields = batch.map(
@@ -62,14 +63,15 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
           try {
             const answer = await client.post(graphqlUrl, { query, variables: { owner, name } });
             if (answer.errors) throw new Error(answer.errors.map((e) => e.message).join("; "));
-            for (const commit of Object.values(answer.data.repository)) {
-              for (const pull of commit?.associatedPullRequests?.nodes ?? []) {
-                if (!pull.merged) continue;
-                pulls.add(pull.number);
-                for (const issue of pull.closingIssuesReferences.nodes) {
-                  if (issue.repository.nameWithOwner.toLowerCase() === repository.toLowerCase())
-                    issues.add(issue.number);
-                }
+            for (const [alias, commit] of Object.entries(answer.data.repository)) {
+              for (const node of commit?.associatedPullRequests?.nodes ?? []) {
+                if (!node.merged) continue;
+                const issues = node.closingIssuesReferences.nodes
+                  .filter((issue) => issue.repository.nameWithOwner.toLowerCase() === repository.toLowerCase())
+                  .map((issue) => issue.number);
+                const pull = pulls.get(node.number) ?? { issues, body: "", shas: [] };
+                pull.shas.push(batch[Number(alias.slice(1))].sha);
+                pulls.set(node.number, pull);
               }
             }
           } catch (error) {
@@ -78,7 +80,7 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
             );
           }
         }
-        return { pulls, issues, texts: [] };
+        return pulls;
       },
       association: async (item) => item.author_association,
     };
@@ -109,25 +111,24 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
       },
       async commits(from, to) {
         const data = await client.get(`${base}/compare/${basehead(from, to)}`);
-        return data.commits.map((c) => ({ sha: c.sha, message: c.commit.message }));
+        return data.commits.map((c) => ({ sha: c.sha, message: c.commit.message, merge: c.parents?.length > 1 }));
       },
-      /** There is no list of linked issues, so the descriptions are returned to be read for keywords. */
+      /** There is no list of linked issues, so the description is returned to be read for keywords. */
       async linked(commits, warn) {
-        const pulls = new Set();
-        const texts = [];
+        const pulls = new Map();
         for (const { sha } of commits) {
           try {
-            const pull = await client.get(`${base}/commits/${sha}/pull`);
-            if (pull.merged && !pulls.has(pull.number)) {
-              pulls.add(pull.number);
-              texts.push(pull.body);
-            }
+            const found = await client.get(`${base}/commits/${sha}/pull`);
+            if (!found.merged) continue;
+            const pull = pulls.get(found.number) ?? { issues: [], body: found.body, shas: [] };
+            pull.shas.push(sha);
+            pulls.set(found.number, pull);
           } catch (error) {
             // 404 is a commit that came without a pull request.
             if (error.status !== 404) warn(`Could not look up the pull request of commit ${sha}: ${error.message}`);
           }
         }
-        return { pulls, issues: new Set(), texts };
+        return pulls;
       },
       /** Gitea reports no author association, so it is derived from the permission on the repository. */
       async association(item) {

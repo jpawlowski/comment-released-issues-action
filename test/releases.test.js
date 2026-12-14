@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closingReferences, parseTags, releaseLine, withoutReverted } from "../src/releases.js";
+import { closingReferences, directory, ownWords, parseTags, releaseLine, revertedCommits } from "../src/releases.js";
 
 const where = { repository: "Owner/Repo", webUrl: "https://git.example.org" };
 
@@ -35,16 +35,26 @@ test("text after a closed code block counts again", () => {
   assert.deepEqual(closingReferences("```\nx\n```\ncloses #1", where), [1]);
 });
 
-test("a revert takes back what it names", () => {
-  const commits = [
-    { sha: "aaaaaaaaaa", message: "fix: a\n\nfixes #1" },
-    { sha: "bbbbbbbbbb", message: 'Revert "fix: a"\n\nfixes #1\n\nThis reverts commit aaaaaaaaaa.' },
-    { sha: "cccccccccc", message: "fix: c" },
-  ];
-  assert.deepEqual(
-    withoutReverted(commits).map((c) => c.sha),
-    ["cccccccccc"],
-  );
+test("a nested list item and inline backticks hide nothing", () => {
+  assert.deepEqual(closingReferences("- item\n    - fixes #2", where), [2]);
+  assert.deepEqual(closingReferences("- item\n\n    - fixes #3", where), [3]);
+  assert.deepEqual(closingReferences("```foo``` breaks\nfixes #4", where), [4]);
+});
+
+test("a revert takes back what it names, unless it is reverted itself", () => {
+  const revert = (sha) => `Revert "x"\n\nThis reverts commit ${sha}, reversing changes made to abc.`;
+  const list = (...messages) => messages.map((message, i) => ({ sha: `${i}`.repeat(10), message }));
+  assert.deepEqual([...revertedCommits(list("fix: a", revert("0000000000")))], ["0000000000"]);
+  assert.deepEqual([...revertedCommits(list("fix: a", revert("0000000000"), revert("1111111111")))], ["1111111111"]);
+  assert.deepEqual([...revertedCommits(list("Revert to the old timeout"))], []);
+});
+
+test("the quoted subject of a revert closes nothing, its body does", () => {
+  assert.deepEqual(closingReferences(ownWords('Revert "fixes #1"\n\nfixes #2'), where), [2]);
+});
+
+test("a path however it is written", () => {
+  assert.deepEqual(["./", ".", "/a/b/", "./a"].map(directory), ["", "", "a/b", "a"]);
 });
 
 for (const [tag, line] of [
@@ -56,6 +66,8 @@ for (const [tag, line] of [
   ["v1.0.0-rc.1", ""],
   ["2026-12-14.1", ""],
   ["app_1.1", "app_"],
+  ["r2-client-v1.0", "r2-client-"],
+  ["v8-engine-v2", "v8-engine-"],
 ]) {
   test(`the release line of ${tag}`, () => {
     assert.equal(releaseLine(tag), line);

@@ -40,21 +40,26 @@ test("comments on and labels exactly the reporter's resolved issues, once", asyn
   }
 });
 
-test("a path limits the announcement to the commits that change it", async () => {
-  const { repository, api } = await seed({ url: FORGE_URL, ownerToken: OWNER_TOKEN, reporterToken: REPORTER_TOKEN });
-  const env = {
-    ...defaultInputs(),
-    GITHUB_API_URL: `${FORGE_URL}/api/v1`,
-    GITHUB_SERVER_URL: FORGE_URL,
-    INPUT_REPOSITORY: repository,
-    INPUT_TAG: "v1.1.0",
-    "INPUT_GITHUB-TOKEN": OWNER_TOKEN,
-    INPUT_PATH: "b.txt",
-    "INPUT_FAIL-ON-ERROR": "true",
-  };
+for (const [path, announced] of [
+  ["a.txt", 1], // the merged pull request
+  ["b.txt", 2], // the direct commit
+])
+  test(`path ${path} announces only what changed it`, async () => {
+    const { repository, api } = await seed({ url: FORGE_URL, ownerToken: OWNER_TOKEN, reporterToken: REPORTER_TOKEN });
+    const env = {
+      ...defaultInputs(),
+      GITHUB_API_URL: `${FORGE_URL}/api/v1`,
+      GITHUB_SERVER_URL: FORGE_URL,
+      INPUT_REPOSITORY: repository,
+      INPUT_TAG: "v1.1.0",
+      "INPUT_GITHUB-TOKEN": OWNER_TOKEN,
+      INPUT_PATH: path,
+      "INPUT_FAIL-ON-ERROR": "true",
+    };
 
-  assert.equal(await run(env), 0);
+    assert.equal(await run(env), 0);
 
-  assert.equal((await api("/issues/1")).comments, 0);
-  assert.equal((await api("/issues/2")).comments, 1);
-});
+    for (const number of [1, 2]) {
+      assert.equal((await api(`/issues/${number}`)).comments, number === announced ? 1 : 0, `comments on #${number}`);
+    }
+  });

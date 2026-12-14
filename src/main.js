@@ -5,7 +5,16 @@
 
 import { createForge, detectProvider } from "./forge.js";
 import { createClient } from "./http.js";
-import { closingReferences, list, parseTags, releaseLine, render, withoutReverted } from "./releases.js";
+import {
+  closingReferences,
+  directory,
+  list,
+  ownWords,
+  parseTags,
+  releaseLine,
+  render,
+  revertedCommits,
+} from "./releases.js";
 import { createRunner } from "./runner.js";
 
 const BOTS = ["gitea-actions", "forgejo-actions"];
@@ -39,14 +48,17 @@ function readSettings(runner) {
   const releases = parseTags(runner.input("tag") || (env.GITHUB_REF_TYPE === "tag" ? env.GITHUB_REF_NAME : ""));
   const previousTag = runner.input("previous-tag");
   if (previousTag && releases.length > 1) throw new Error("previous-tag works with a single tag only");
+  const paths = runner
+    .input("path")
+    .split(/[,\n]+/)
+    .map((path) => path.trim())
+    .filter(Boolean);
+  // One list for several releases would hand each the changes of all of them.
+  if (paths.length > 0 && releases.length > 1) throw new Error("path works with a single tag only");
 
   return {
     releases,
-    paths: runner
-      .input("path")
-      .split(/[,\n]+/)
-      .map((path) => path.trim())
-      .filter(Boolean),
+    paths,
     previousTag,
     tagPrefix: runner.input("tag-prefix"),
     repository: runner.input("repository") || env.GITHUB_REPOSITORY,
@@ -99,11 +111,11 @@ async function previousRelease(forge, releases, release, tagPrefix) {
   return fallback;
 }
 
-/** The directories whose commits belong to this release; empty for the whole repository. */
-function releasePaths(settings, releases, tag, derived) {
+/** The directories whose changes belong to this release; empty for the whole repository. */
+function releasePaths(settings, runner, releases, tag, derived) {
   const given = settings.paths.length > 0 ? settings.paths : derived ? [derived] : [];
-  const directories = given.map((path) => path.replace(/^\.\/|\/+$/g, ""));
-  if (directories.length > 0) return directories.includes(".") ? [] : directories;
+  const directories = given.map(directory);
+  if (directories.length > 0) return directories.includes("") ? [] : directories;
   // Without it, a change to one package of a monorepo would be announced as part of another one.
   const line = releaseLine(tag);
   if (line && releases.some((r) => releaseLine(r.tag_name) !== line)) {
@@ -112,21 +124,49 @@ function releasePaths(settings, releases, tag, derived) {
         `or to "." if the release contains the whole repository`,
     );
   }
+  if (line && line !== "v") runner.info(`Counting the whole repository for ${tag}; in a monorepo, set path`);
   return [];
 }
 
-async function touching(forge, commits, paths, problem) {
-  if (paths.length === 0) return commits;
-  const found = [];
-  for (const commit of commits) {
+/** The closed issue numbers and the pull requests that belong to the range from one release to the next. */
+async function changes({ forge, settings, commits, paths, problem }) {
+  const reverted = revertedCommits(commits);
+  const changesPaths = (files) =>
+    files.some((file) => paths.some((path) => file === path || file.startsWith(`${path}/`)));
+  // A pull request is judged by its own files: a commit of it that merged the main branch in carries the changes
+  // of other packages.
+  const belongs = async (what, files) => {
+    if (paths.length === 0) return true;
     try {
-      const files = await forge.files(commit.sha);
-      if (files.some((file) => paths.some((path) => file === path || file.startsWith(`${path}/`)))) found.push(commit);
+      return changesPaths(await files());
     } catch (error) {
-      problem(`Could not read the files of commit ${commit.sha}: ${error.message}`);
+      problem(`Could not read the files of ${what}: ${error.message}`);
+      return false;
+    }
+  };
+
+  const pulls = [];
+  const issues = new Set();
+  const texts = [];
+  for (const [number, pull] of await forge.linked(commits, problem)) {
+    if (pull.shas.some((sha) => reverted.has(sha))) continue;
+    if (!(await belongs(`#${number}`, () => forge.pullFiles(number)))) continue;
+    pulls.push(number);
+    for (const issue of pull.issues) issues.add(issue);
+    texts.push(pull.body);
+  }
+  if (settings.commitKeywords) {
+    for (const commit of commits) {
+      if (reverted.has(commit.sha) || (commit.merge && paths.length > 0)) continue;
+      const message = ownWords(commit.message);
+      if (closingReferences(message, settings).length === 0) continue;
+      if (await belongs(`commit ${commit.sha}`, () => forge.files(commit.sha))) texts.push(message);
     }
   }
-  return found;
+  for (const text of texts) {
+    for (const number of closingReferences(text, settings)) issues.add(number);
+  }
+  return { pulls, issues };
 }
 
 /** Why this issue or pull request gets no comment, or null if it gets one. */
@@ -167,16 +207,15 @@ async function plan({ forge, settings, runner, releases, wanted, problem }) {
     return result;
   }
   result.previousTag = from;
-  const paths = releasePaths(settings, releases, tag, wanted.path);
+  const paths = releasePaths(settings, runner, releases, tag, wanted.path);
 
   runner.group(`Looking up what changed from ${from} to ${tag}`);
-  const commits = await touching(forge, withoutReverted(await forge.commits(from, tag)), paths, problem);
-  const { pulls, issues, texts } = await forge.linked(commits, problem);
-  if (settings.commitKeywords) texts.push(...commits.map((c) => c.message));
-  for (const text of texts) {
-    for (const number of closingReferences(text, settings)) issues.add(number);
+  const commits = await forge.commits(from, tag);
+  const { pulls, issues } = await changes({ forge, settings, commits, paths, problem });
+  if (paths.length > 0 && pulls.length === 0 && issues.size === 0) {
+    runner.info(`Nothing that closes an issue changes ${paths.join(", ")}`);
   }
-  runner.info(`${commits.length} commit(s), ${pulls.size} pull request(s), ${issues.size} closed issue reference(s)`);
+  runner.info(`${commits.length} commit(s), ${pulls.length} pull request(s), ${issues.size} closed issue reference(s)`);
 
   const candidates = [...issues].map((number) => ({ number, isPull: false }));
   if (settings.includePulls) candidates.push(...[...pulls].map((number) => ({ number, isPull: true })));
@@ -211,12 +250,14 @@ async function announce({ forge, settings, runner, self, sleep, problem, tag, re
 
   const marker = `<!-- comment-released-issues:${tag} -->`;
   const label = async () => {
-    if (settings.addLabels.length === 0 || settings.dryRun) return;
+    if (settings.addLabels.length === 0 || settings.dryRun) return true;
     try {
       await forge.addLabels(number, settings.addLabels);
       await sleep(PAUSE);
+      return true;
     } catch (error) {
       problem(`Could not label #${number}: ${error.message}`);
+      return false;
     }
   };
 
@@ -253,7 +294,7 @@ async function announce({ forge, settings, runner, self, sleep, problem, tag, re
     await forge.comment(number, `${body}\n\n${marker}`);
     await sleep(PAUSE);
   }
-  await label();
+  if (!(await label()) && !template) return false;
   runner.info(`${template ? "Commented on" : "Labelled"} #${number}`);
   return true;
 }

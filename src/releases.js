@@ -39,6 +39,8 @@ export function releaseLine(tag) {
   // A full version wins over a digit in the name, as in "v8-engine-v1.0.0".
   const full = tag.match(/(?<![0-9A-Za-z])v?\d+\.\d+\.\d+/);
   if (full) return tag.slice(0, full.index);
+  const short = tag.match(/^(.*[-_/])v\d+(\.\d+)*$/);
+  if (short) return short[1];
   // Otherwise the version starts at the first number that stands on its own or behind a lone "v" or "r".
   return tag.replace(/(^|[^0-9A-Za-z])[vr]?[0-9].*$/, "$1");
 }
@@ -49,8 +51,10 @@ const KEYWORD =
 // What a reader sees as code or does not see at all. An opening that is never closed hides the rest.
 const HIDDEN = [
   /<!--[\s\S]*?(?:-->|$)/g,
-  /^[ \t]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t]*\1[`~]*[ \t]*$|(?![\s\S]))/gm,
-  /^(?: {4}|\t).*$/gm,
+  // A backtick fence has no backtick behind it on its line; that would be inline code.
+  /^[ \t]*(?:(`{3,})(?=[^`\n]*$)|(~{3,}))[\s\S]*?(?:^[ \t]*\1\2[`~]*[ \t]*$|(?![\s\S]))/gm,
+  // An indented block follows a blank line; an indented list item is part of its list.
+  /(?<=^|\n[ \t]*\n)(?:(?: {4}|\t)(?![ \t]*(?:[-*+]|\d+\.) ).*(?:\n|$))+/g,
   /`[^`\n]*`/g,
 ];
 
@@ -72,12 +76,28 @@ export function closingReferences(text, { repository, webUrl }) {
   return numbers;
 }
 
-/** The commits that stay after reverts: neither a revert nor what one of them took back closes anything. */
-export function withoutReverted(commits) {
-  const reverted = commits.flatMap((c) =>
-    [...c.message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map((match) => match[1]),
-  );
-  return commits.filter((c) => !/^Revert\b/.test(c.message) && !reverted.some((sha) => c.sha.startsWith(sha)));
+/**
+ * The ids of the commits that a later commit of the list took back; the list is oldest first. A revert that is
+ * itself reverted takes back nothing.
+ */
+export function revertedCommits(commits) {
+  const named = [];
+  const reverted = new Set();
+  for (const { sha, message } of [...commits].reverse()) {
+    if (named.some((prefix) => sha.startsWith(prefix))) reverted.add(sha);
+    else named.push(...[...message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map((match) => match[1]));
+  }
+  return reverted;
+}
+
+/** A commit message as far as it speaks for itself: the subject of a revert only quotes what it takes back. */
+export function ownWords(message) {
+  return message.replace(/^Revert ".*/, "");
+}
+
+/** Directories as the input writes them, "" for the whole repository. */
+export function directory(path) {
+  return path.replace(/^(?:\.\/|\/)+|\/+$/g, "").replace(/^\.$/, "");
 }
 
 export function render(template, values) {
