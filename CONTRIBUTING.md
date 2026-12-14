@@ -2,7 +2,8 @@
 
 Open an issue first for anything larger than a small fix.
 
-- `mise install` brings the pinned tools.
+- `mise install` brings the pinned tools; `prek install` sets up the git hooks, which scan for secrets on commit and
+  run `script/check` before a push.
 - `script/check` lints and runs the unit tests; `script/check test` runs the tests alone.
 - `test/integration/run.sh` tests against a real Gitea and Forgejo and needs Docker.
 - Branch from `main` and open a pull request. The title is a
