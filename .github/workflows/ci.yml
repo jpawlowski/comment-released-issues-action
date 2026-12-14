@@ -45,10 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-          - os: macos-latest
-            bash: /bin/bash # 3.2, what a composite step may get on macOS
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,12 +55,31 @@ jobs:
       - name: Set up the pinned tools
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          install_args: bats jq
+          install_args: node
 
       - name: Test
-        env:
-          BASH_UNDER_TEST: ${{ matrix.bash }}
-        run: script/check test
+        run: node --test "test/*.test.js"
+
+  # Against real servers, started in Docker inside the job.
+  forges:
+    name: Gitea and Forgejo
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the pinned tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: node
+
+      - name: Test
+        run: test/integration/run.sh
 
   # The action as a user runs it, against the real API. A dry run, so it posts nothing.
   integration:
@@ -101,7 +117,7 @@ jobs:
   check:
     name: check
     if: always()
-    needs: [lint, test, integration]
+    needs: [lint, test, forges, integration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

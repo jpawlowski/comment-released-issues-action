@@ -4,100 +4,158 @@
 [![Release](https://img.shields.io/github/v/release/jpawlowski/comment-released-issues-action)](https://github.com/jpawlowski/comment-released-issues-action/releases)
 [![License](https://img.shields.io/github/license/jpawlowski/comment-released-issues-action)](LICENSE)
 
-A GitHub Action that tells the people who reported an issue that the release with the change is out.
+Tell the people who reported an issue that the release with the change is out. An issue is closed when its pull
+request is merged, usually well before anyone can install the change; this action comments once the release is
+published.
 
-GitHub closes an issue when its pull request is merged, which is usually well before anyone can install the change.
-This action posts one comment on each such issue after the release is published.
+- Works with any release tool: it only needs the tag.
+- GitHub, Gitea and Forgejo.
+- Sensible without configuration, adjustable where it matters.
+- No dependencies.
 
 ## Usage
 
-With [release-please](https://github.com/googleapis/release-please-action), run it as a job behind the release:
-
 ```yaml
-jobs:
-  release-please:
-    runs-on: ubuntu-latest
-    outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
-    # ...
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
 
-  comment:
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: read
-    steps:
-      - uses: jpawlowski/comment-released-issues-action@v0.1.0 # x-release-please-version
-        with:
-          tag: ${{ needs.release-please.outputs.tag_name }}
+steps:
+  - uses: jpawlowski/comment-released-issues-action@v0.1.0 # x-release-please-version
+    with:
+      tag: v1.2.3
 ```
 
-A release published with the workflow's own `GITHUB_TOKEN` starts no other workflow, so `on: release` does not fire
-for it. Where a person or a different token publishes the release, this is enough:
+No checkout is needed. Run it **after** the release is published; a draft is not found. Try it first with
+`dry-run: "true"`, which lists the issues in the job summary and posts nothing.
+
+### With your release tool
+
+A release published with the workflow's own `GITHUB_TOKEN` starts no other workflow. So run the action as a job
+behind the one that releases, and hand it the tag:
 
 ```yaml
-on:
-  release:
-    types: [published]
+comment:
+  needs: release
+  if: needs.release.outputs.released == 'true' # whatever your release job reports
+  runs-on: ubuntu-latest
+  continue-on-error: true
+  permissions:
+    contents: read
+    issues: write
+    pull-requests: read
+  steps:
+    - uses: jpawlowski/comment-released-issues-action@v0.1.0 # x-release-please-version
+      with:
+        tag: ${{ needs.release.outputs.tag }}
 ```
 
-`tag` can then be left out. No checkout is needed in either case. If your release is created as a draft, run the
-action after it is published.
+| Release tool                                                            | `tag`                                                                                                                       |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| [release-please](https://github.com/googleapis/release-please-action)   | `${{ steps.release.outputs.tag_name }}`                                                                                     |
+| release-please, several packages                                        | `${{ toJSON(steps.release.outputs) }}`                                                                                      |
+| [semantic-release](https://github.com/cycjimmy/semantic-release-action) | `${{ steps.semantic.outputs.new_release_git_tag }}`; semantic-release comments by itself unless its `successComment` is off |
+| [changesets](https://github.com/changesets/action)                      | `${{ steps.changesets.outputs.publishedPackages }}`                                                                         |
+| A tag pushed by hand, GoReleaser                                        | leave it out: the pushed tag is used                                                                                        |
+| `on: release` with `types: [published]`                                 | leave it out: the event's release is used                                                                                   |
+
+The release tool has to publish a release on the server, not only a tag.
+
+### Gitea and Forgejo
+
+Name the action by its full URL, as `uses: https://github.com/jpawlowski/comment-released-issues-action@v0.1.0`.
+The server type is detected from the API address; `provider` overrides it. The runner has to know
+`using: node24`, which current Forgejo and Gitea runners do. The tests call both servers' APIs; they do not
+run a workflow on their runners.
+
+Two differences from GitHub:
+
+- These servers list no linked issues, so closing keywords in pull request descriptions and commit messages are
+  read.
+- They report no author association. It is derived from the permission on the repository; without admin rights for
+  the token, a maintainer who is only a member of an organisation team may not be recognised.
 
 ## Which issues get a comment
 
-- Linked to a merged pull request of this release: a closing keyword such as `Closes #12` in the pull request's
-  description, or a link made in its sidebar. A keyword only in a commit message closes the issue but links no
-  pull request, so it gets no comment. Neither does a plain mention.
+- Closed by the release: linked to one of its merged pull requests, or named with a closing keyword such as
+  `Closes #12` in a commit message (`commit-keywords`) or, on Gitea and Forgejo, a pull request description. A
+  plain mention does not count.
 - Closed as completed, in the same repository.
 - Not opened by a bot, an owner, a member or a collaborator. GitHub reports a private organization member as a
-  contributor to the workflow token, so such a member still gets the comment.
+  contributor to the workflow token, so such a member still gets the comment unless named in `skip-authors`.
 
 The range starts at the newest published release before this one. A stable release skips pre-releases, so an issue
 announced in a beta is announced again; where only pre-releases came before it, the range starts at the oldest of
 them. Only tags with the same text before the version are compared, so `cli-v2.0.0` and `lib-v1.3.0` keep
-separate ranges. The first release comments on nothing. Running the action twice posts nothing twice.
+separate ranges; `tag-prefix` and `previous-tag` override that. The first release comments on nothing. Running the
+action twice posts nothing twice.
 
-Try it first with `dry-run: "true"`: it lists the issues in the job summary and posts nothing.
+## Your own words
+
+```yaml
+with:
+  comment: |
+    Hi @{author}, this is fixed in {release_link}. 🎉
+
+    Please update and tell us if the problem is still there.
+  add-labels: released
+```
+
+Placeholders: `{release_link}`, `{release_url}`, `{release_name}`, `{tag}`, `{version}`, `{previous_tag}`,
+`{repository}`, `{author}`, `{number}`. An empty `comment` adds the labels only.
 
 ## Inputs
 
-| Input | Default | Meaning |
-| --- | --- | --- |
-| `tag` | tag of the `release` event | Published release to announce |
-| `repository` | `github.repository` | Repository of the release and its issues |
-| `github-token` | `github.token` | Token for that repository |
-| `comment` | see [action.yml](action.yml) | `{release_link}` and `{tag}` are replaced |
-| `prerelease-comment` | see [action.yml](action.yml) | The same for a pre-release |
-| `skip-author-associations` | `OWNER,MEMBER,COLLABORATOR` | Empty to comment on everyone's issues |
-| `dry-run` | `false` | `true` lists the issues and posts nothing |
+All are optional.
+
+| Input                      | Default                      | Meaning                                            |
+| -------------------------- | ---------------------------- | -------------------------------------------------- |
+| `tag`                      | release or tag of the event  | One or several tags                                |
+| `previous-tag`             | previous published release   | Where the range starts                             |
+| `tag-prefix`               | guessed from the tag         | Compare only with tags that start with this        |
+| `comment-on-prereleases`   | `true`                       | Whether a pre-release announces anything           |
+| `comment`                  | see [action.yml](action.yml) | Comment on an issue                                |
+| `prerelease-comment`       | see [action.yml](action.yml) | The same for a pre-release                         |
+| `pull-request-comment`     | see [action.yml](action.yml) | Comment on a pull request                          |
+| `add-labels`               | none                         | Labels to add                                      |
+| `include-pull-requests`    | `false`                      | Also announce on the merged pull requests          |
+| `commit-keywords`          | `true`                       | Count closing keywords in commit messages          |
+| `skip-author-associations` | `OWNER,MEMBER,COLLABORATOR`  | Empty comments on everyone                         |
+| `skip-authors`             | none                         | Logins that get no comment                         |
+| `skip-bots`                | `true`                       | Skip what bots opened                              |
+| `skip-labels`              | none                         | Skip what carries one of these labels              |
+| `dry-run`                  | `false`                      | Post nothing                                       |
+| `max-comments`             | `100`                        | Above this, post nothing at all                    |
+| `fail-on-error`            | `false`                      | Fail the step on a single failed lookup or comment |
+| `repository`               | current repository           | Repository of the release                          |
+| `github-token`             | `github.token`               | Token for that repository                          |
+| `provider`                 | `auto`                       | `github`, `gitea` or `forgejo`                     |
+| `api-url`                  | the runner's                 | API of another server                              |
 
 ## Outputs
 
-| Output | Example | Meaning |
-| --- | --- | --- |
-| `issues` | `[12,34]` | Issues commented on, or listed in a dry run |
-| `count` | `2` | How many that are |
-| `previous-tag` | `v1.3.0` | Where the range started; empty when there was none |
+| Output          | Example                | Meaning                                            |
+| --------------- | ---------------------- | -------------------------------------------------- |
+| `issues`        | `[12,34]`              | Issues announced, or listed in a dry run           |
+| `pull-requests` | `[15]`                 | Pull requests announced                            |
+| `count`         | `3`                    | How many of both                                   |
+| `previous-tag`  | `v1.3.0`               | Where the range started; empty when there was none |
+| `releases`      | `[{"tag":"v1.4.0",…}]` | The same, per tag                                  |
 
 ## Permissions
 
-`issues: write`, `contents: read`, `pull-requests: read`. The action sends requests to the GitHub API of the
-repository it works on and nowhere else. It is tested on github.com only.
+`issues: write`, `contents: read`, `pull-requests: read`; `pull-requests: write` to comment on or label pull
+requests. The action talks to the API of your server and to nothing else.
 
 ## Versions
 
-| Reference | Gets | Moves |
-| --- | --- | --- |
-| `@<commit SHA> # vX.Y.Z` | exactly that code; recommended | never |
-| `@vX.Y.Z` | that release | never |
-| `@vX.Y` | its patch releases | with each patch |
-| `@vX` | every compatible release | with each release; exists from 1.0.0 on |
+| Reference                | Gets                           | Moves                                   |
+| ------------------------ | ------------------------------ | --------------------------------------- |
+| `@<commit SHA> # vX.Y.Z` | exactly that code; recommended | never                                   |
+| `@vX.Y.Z`                | that release                   | never                                   |
+| `@vX.Y`                  | its patch releases             | with each patch                         |
+| `@vX`                    | every compatible release       | with each release; exists from 1.0.0 on |
 
 Before 1.0.0 a new minor version may break, so there is no `@v0`. Renovate and Dependabot both update a SHA pin
 that carries the version in a comment.

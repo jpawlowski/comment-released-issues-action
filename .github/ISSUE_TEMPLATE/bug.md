@@ -1,4 +1,5 @@
 ---
+
 name: Bug
 about: The action does something wrong
 labels: bug

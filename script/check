@@ -4,6 +4,8 @@
 #
 # Usage:
 #   script/check [lint|test]
+#
+# The tests against a real Gitea and Forgejo need Docker: test/integration/run.sh
 
 set -euo pipefail
 
@@ -11,9 +13,8 @@ cd "$(dirname "$0")/.."
 what="${1:-all}"
 
 if [[ "${what}" == all || "${what}" == lint ]]; then
-    # The .bats files are bash with one extra construct, which both tools understand.
+    biome ci .
     shfmt -f . | xargs shellcheck
-    shellcheck test/*.bats
     shfmt -d .
     actionlint
     zizmor --quiet action.yml .github/workflows
@@ -21,5 +22,5 @@ if [[ "${what}" == all || "${what}" == lint ]]; then
 fi
 
 if [[ "${what}" == all || "${what}" == test ]]; then
-    bats test
+    node --test "test/*.test.js"
 fi

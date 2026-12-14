@@ -1,15 +1,17 @@
 # AI Agent Instructions
 
-A composite GitHub Action: `action.yml` wires inputs and outputs, `src/comment.sh` does the work,
-`script/move-tags` moves the version tags after a release, `test/*.bats` tests both against the stand-in
-`test/bin/gh`.
+A JavaScript action without dependencies: `action.yml` declares inputs and outputs, `src/main.js` decides who gets
+what, `src/forge.js` holds what differs between GitHub and Gitea or Forgejo, `script/move-tags.js` moves the version
+tags after a release.
 
-`mise install` brings the tools; `script/check` runs what CI runs.
+`mise install` brings the tools; `script/check` runs what CI runs. `test/*.test.js` run against the in-memory
+`test/fake-github.js`; `test/integration/run.sh` runs the action against a real Gitea and Forgejo in Docker.
 
-- The action runs in other people's repositories with `issues: write`: never interpolate an input into a script, pass
-  it through `env`, and send annotations through `annotate`, which escapes them.
-- `src/comment.sh` must keep working with bash 3.2, which macOS runners have.
-- Anything that changes who gets a comment gets a test case.
+- No dependencies: the repository is what runs, with `issues: write`, in other people's workflows.
+- Send text to the log through `src/runner.js`, which keeps it from starting a workflow command.
+- Never repeat a write request; a comment may have been stored before the failure.
+- Anything that changes who gets a comment gets a test case. A difference between the forges gets one in
+  `test/integration/`.
 - A renamed or removed input or output, or a changed default of who gets a comment, is a breaking change.
 - Pin actions to a commit SHA with the version in a comment.
 - Commit subjects follow Conventional Commits. Work reaches `main` through a squash-merged pull request.
