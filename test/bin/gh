@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+
+# Stand-in for gh: answers the calls comment.sh makes from files in $FAKE_GH, applying --jq as gh does.
+
+set -euo pipefail
+
+filter="." body="" oid="" path=""
+while (($#)); do
+    case "$1" in
+    --jq)
+        filter="$2"
+        shift
+        ;;
+    -f)
+        case "$2" in
+        body=*) body="${2#body=}" ;;
+        oid=*) oid="${2#oid=}" ;;
+        esac
+        shift
+        ;;
+    repos/* | graphql) path="${1%%\?*}" ;;
+    esac
+    shift
+done
+
+case "${path}" in
+graphql) jq -r "${filter}" "${FAKE_GH}/commit-${oid}.json" ;;
+*/releases) jq -r "${filter}" "${FAKE_GH}/releases.json" ;;
+*/compare/*) jq -r "${filter}" "${FAKE_GH}/compare-${path##*/}.json" ;;
+*/comments)
+    number="${path%/comments}"
+    number="${number##*/}"
+    if [[ -n "${body}" ]]; then
+        printf '%s\n' "${body}" >>"${FAKE_GH}/posted-${number}"
+    elif [[ -f "${FAKE_GH}/posted-${number}" ]]; then
+        jq -Rs '[{user: {type: "Bot"}, author_association: "NONE", body: .}]' "${FAKE_GH}/posted-${number}" |
+            jq -r "${filter}"
+    fi
+    ;;
+*)
+    echo "unexpected call: ${path}" >&2
+    exit 1
+    ;;
+esac

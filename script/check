@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+
+# Everything CI checks. Tools come from mise.toml.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+scripts=(comment.sh script/check test/run.sh test/bin/gh)
+shellcheck "${scripts[@]}"
+shfmt -i 4 -d "${scripts[@]}"
+actionlint
+zizmor --quiet action.yml .github/workflows
+betterleaks git --no-banner .
+bash test/run.sh
