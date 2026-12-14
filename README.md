@@ -22,7 +22,7 @@ permissions:
   pull-requests: read
 
 steps:
-  - uses: jpawlowski/comment-released-issues-action@v0.1.0 # x-release-please-version
+  - uses: jpawlowski/comment-released-issues-action@v1.0.0 # x-release-please-version
     with:
       tag: v1.2.3
 ```
@@ -46,7 +46,7 @@ comment:
     issues: write
     pull-requests: read
   steps:
-    - uses: jpawlowski/comment-released-issues-action@v0.1.0 # x-release-please-version
+    - uses: jpawlowski/comment-released-issues-action@v1.0.0 # x-release-please-version
       with:
         tag: ${{ needs.release.outputs.tag }}
 ```
@@ -79,7 +79,7 @@ that the repository is a monorepo. A pull request counts if its own files are in
 
 ### Gitea and Forgejo
 
-Name the action by its full URL, as `uses: https://github.com/jpawlowski/comment-released-issues-action@v0.1.0`. <!-- x-release-please-version -->
+Name the action by its full URL, as `uses: https://github.com/jpawlowski/comment-released-issues-action@v1.0.0`. <!-- x-release-please-version -->
 The server type is detected from the API address; `provider` overrides it. The runner has to know
 `using: node24`, which current Forgejo and Gitea runners do. The tests call both servers' APIs; they do not
 run a workflow on their runners.
