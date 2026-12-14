@@ -4,20 +4,20 @@
 // Redirects are never followed: fetch turns a redirected POST into a GET that succeeds without writing anything,
 // and the token belongs to the address it was given for.
 
-export class HttpError extends Error {
+import { setTimeout as delay } from "node:timers/promises";
+
+// GitHub asks for at least a second between requests that write.
+const PAUSE = 1000;
+
+class HttpError extends Error {
   constructor(method, url, status, message) {
     super(`${method} ${url}: ${status} ${message}`);
     this.status = status;
   }
 }
 
-export function createClient({
-  token,
-  fetch = globalThis.fetch,
-  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-}) {
-  async function send(method, url, body) {
-    const read = method === "GET" || url.endsWith("/graphql");
+export function createClient({ token, fetch = globalThis.fetch, sleep = delay }) {
+  async function send(method, url, body, read = method === "GET") {
     for (let attempt = 1; ; attempt++) {
       const response = await fetch(url, {
         method,
@@ -32,6 +32,7 @@ export function createClient({
       });
       if (response.ok) {
         const text = await response.text();
+        if (!read) await sleep(PAUSE);
         return { data: text ? JSON.parse(text) : null, headers: response.headers };
       }
       if (response.status >= 300 && response.status < 400) {
@@ -57,6 +58,8 @@ export function createClient({
     get: async (url) => (await send("GET", url)).data,
     post: async (url, body) => (await send("POST", url, body)).data,
     patch: async (url, body) => (await send("PATCH", url, body)).data,
+    /** A read that has to be sent as a POST, as a GraphQL query is. */
+    query: async (url, body) => (await send("POST", url, body, true)).data,
     /** Every page of a list, following the Link header that GitHub, Gitea and Forgejo send. */
     async pages(url, pick = (data) => data) {
       const items = [];

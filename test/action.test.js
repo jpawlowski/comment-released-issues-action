@@ -319,6 +319,13 @@ test("a reverted pull request is not announced", async () => {
   assert.deepEqual(server.commented(), []);
 });
 
+test("a label that is already there is not written again", async () => {
+  const server = simple({ labels: [{ name: "released" }] });
+  const result = await server.action({ tag: "v1.0.1", comment: "", "add-labels": "released" });
+  assert.deepEqual(server.posted, []);
+  assert.equal(result.outputs.count, "0");
+});
+
 test("a label that failed alone is not counted", async () => {
   const server = simple({}, { fail: "/issues/2/labels" });
   const result = await server.action({ tag: "v1.0.1", comment: "", "add-labels": "released" });

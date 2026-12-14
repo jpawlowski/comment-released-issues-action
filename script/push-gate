@@ -25,7 +25,7 @@ pushed_commit=${PRE_COMMIT_TO_REF:-HEAD}
 current_branch=$(git symbolic-ref --quiet --short HEAD || true)
 case ${pushed_ref} in
 HEAD | refs/tags/*) ;;
-"refs/heads/${current_branch}") [[ -n ${current_branch} ]] || die "HEAD is detached" ;;
+"refs/heads/${current_branch}") ;;
 *) die "this push sends ${pushed_ref#refs/heads/}, not the checked-out ${current_branch:-HEAD}" ;;
 esac
 [[ $(git rev-parse "${pushed_commit}^{commit}") == $(git rev-parse HEAD) ]] ||

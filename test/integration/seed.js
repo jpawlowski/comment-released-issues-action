@@ -1,6 +1,8 @@
 // Seed a throwaway repository on a local Gitea or Forgejo: two releases, and between them a merged pull request
 // and a direct commit that close issues.
 
+import { setTimeout as sleep } from "node:timers/promises";
+
 async function request(url, token, method, path, body) {
   const response = await fetch(`${url}/api/v1${path}`, {
     method,
@@ -45,7 +47,7 @@ export async function seed({ url, ownerToken, reporterToken }) {
       break;
     } catch (error) {
       if (attempt === 20) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await sleep(500);
     }
   }
   await file("b.txt", "fix: add b\n\nfixes #2");
@@ -53,7 +55,7 @@ export async function seed({ url, ownerToken, reporterToken }) {
   const closed = async (number) => {
     for (let attempt = 1; (await owner("GET", `/repos/${repo}/issues/${number}`)).state !== "closed"; attempt++) {
       if (attempt === 40) throw new Error(`issue #${number} was not closed by the commit message`);
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await sleep(500);
     }
   };
   await closed(2);

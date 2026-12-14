@@ -131,10 +131,16 @@ export function render(template, values) {
   return template.replace(/\{(\w+)\}/g, (placeholder, name) => (name in values ? values[name] : placeholder));
 }
 
-/** A list input: separated by commas or line breaks, lower-cased for comparison. */
-export function list(text) {
+/** A list input: separated by commas or line breaks. */
+export function items(text) {
   return text
     .split(/[,\n]+/)
-    .map((entry) => entry.trim().toLowerCase())
+    .map((entry) => entry.trim())
     .filter(Boolean);
 }
+
+/** A list input, lower-cased for comparison. */
+export const list = (text) => items(text.toLowerCase());
+
+/** The version in a tag, without the name of its release line and a leading "v" or "r". */
+export const versionOf = (tag) => tag.slice(releaseLine(tag).length).replace(/^[vr]/, "");

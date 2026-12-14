@@ -8,19 +8,21 @@ import { createClient } from "./http.js";
 import {
   closingReferences,
   directory,
+  items,
   list,
   ownWords,
   parseTags,
   releaseLine,
   render,
   revertedCommits,
+  versionOf,
 } from "./releases.js";
 import { createRunner } from "./runner.js";
 
 const BOTS = ["gitea-actions", "forgejo-actions"];
 const TRUSTED = ["OWNER", "MEMBER", "COLLABORATOR"];
-// GitHub asks for at least a second between requests that write.
-const PAUSE = 1000;
+
+const isBot = (user) => user?.type === "Bot" || user?.login?.endsWith("[bot]") || BOTS.includes(user?.login);
 
 function readSettings(runner) {
   const { env } = runner;
@@ -48,11 +50,7 @@ function readSettings(runner) {
   const releases = parseTags(runner.input("tag") || (env.GITHUB_REF_TYPE === "tag" ? env.GITHUB_REF_NAME : ""));
   const previousTag = runner.input("previous-tag");
   if (previousTag && releases.length > 1) throw new Error("previous-tag works with a single tag only");
-  const paths = runner
-    .input("path")
-    .split(/[,\n]+/)
-    .map((path) => path.trim())
-    .filter(Boolean);
+  const paths = items(runner.input("path"));
   // One list for several releases would hand each the changes of all of them.
   if (paths.length > 0 && releases.length > 1) throw new Error("path works with a single tag only");
 
@@ -77,11 +75,7 @@ function readSettings(runner) {
     skipAuthors: list(runner.input("skip-authors")),
     skipBots: flag("skip-bots", "true"),
     skipLabels: list(runner.input("skip-labels")),
-    addLabels: runner
-      .input("add-labels")
-      .split(/[,\n]+/)
-      .map((l) => l.trim())
-      .filter(Boolean),
+    addLabels: items(runner.input("add-labels")),
     limit,
     dryRun: flag("dry-run", "false"),
     failOnError: flag("fail-on-error", "false"),
@@ -147,7 +141,9 @@ async function changes({ forge, settings, commits, paths, problem }) {
 
   const pulls = [];
   const issues = new Set();
-  const texts = [];
+  const close = (text) => {
+    for (const number of closingReferences(text, settings)) issues.add(number);
+  };
   // What was taken back closes nothing, neither by itself nor through the pull request that brought it.
   const dead = new Set(reverted.keys());
   for (const [number, pull] of await forge.linked(commits, problem)) {
@@ -167,18 +163,15 @@ async function changes({ forge, settings, commits, paths, problem }) {
     if (!(await belongs(`#${number}`, () => forge.pullFiles(number)))) continue;
     pulls.push(number);
     for (const issue of pull.issues) issues.add(issue);
-    texts.push(pull.body);
+    close(pull.body);
   }
   if (settings.commitKeywords) {
     for (const commit of commits) {
       if (dead.has(commit.sha) || (commit.merge && paths.length > 0)) continue;
       const message = ownWords(commit.message);
       if (closingReferences(message, settings).length === 0) continue;
-      if (await belongs(`commit ${commit.sha}`, () => forge.files(commit.sha))) texts.push(message);
+      if (await belongs(`commit ${commit.sha}`, () => forge.files(commit.sha))) close(message);
     }
-  }
-  for (const text of texts) {
-    for (const number of closingReferences(text, settings)) issues.add(number);
   }
   return { pulls, issues };
 }
@@ -189,9 +182,7 @@ async function skipReason(forge, settings, item, isPull) {
   if (Boolean(item.pull_request) !== isPull) return isPull ? "not a pull request" : "a pull request";
   if (item.state !== "closed") return "not closed";
   if (!isPull && item.state_reason && item.state_reason !== "completed") return `closed as ${item.state_reason}`;
-  if (settings.skipBots && (item.user?.type === "Bot" || login.endsWith("[bot]") || BOTS.includes(login))) {
-    return "opened by a bot";
-  }
+  if (settings.skipBots && isBot(item.user)) return "opened by a bot";
   if (settings.skipAuthors.includes(login.toLowerCase())) return `opened by ${login}`;
   const label = (item.labels ?? []).find((l) => settings.skipLabels.includes(l.name.toLowerCase()));
   if (label) return `labelled ${label.name}`;
@@ -232,7 +223,7 @@ async function plan({ forge, settings, runner, releases, wanted, problem }) {
   runner.info(`${commits.length} commit(s), ${pulls.length} pull request(s), ${issues.size} closed issue reference(s)`);
 
   const candidates = [...issues].map((number) => ({ number, isPull: false }));
-  if (settings.includePulls) candidates.push(...[...pulls].map((number) => ({ number, isPull: true })));
+  if (settings.includePulls) candidates.push(...pulls.map((number) => ({ number, isPull: true })));
   candidates.sort((a, b) => a.number - b.number);
 
   for (const { number, isPull } of candidates) {
@@ -240,7 +231,10 @@ async function plan({ forge, settings, runner, releases, wanted, problem }) {
       const item = await forge.issue(number);
       const reason = await skipReason(forge, settings, item, isPull);
       if (reason) runner.info(`#${number} gets no comment: ${reason}`);
-      else result.targets.push({ number, isPull, author: item.user?.login ?? "" });
+      else {
+        const labels = (item.labels ?? []).map((l) => l.name);
+        result.targets.push({ number, isPull, author: item.user?.login ?? "", labels });
+      }
     } catch (error) {
       problem(`Could not read #${number}: ${error.message}`);
     }
@@ -250,7 +244,7 @@ async function plan({ forge, settings, runner, releases, wanted, problem }) {
 }
 
 /** Post the comment and labels of one target. Returns whether it counts as announced now. */
-async function announce({ forge, settings, runner, self, sleep, problem, tag, release, previousTag, target }) {
+async function announce({ forge, settings, runner, problem, tag, release, previousTag, target }) {
   const { number, isPull, author } = target;
   // An empty comment switches all comments off and leaves the labels; the other two switch off only themselves.
   const template = !settings.comment
@@ -260,14 +254,14 @@ async function announce({ forge, settings, runner, self, sleep, problem, tag, re
       : release.prerelease
         ? settings.prereleaseComment
         : settings.comment;
-  if (!template && settings.addLabels.length === 0) return false;
+  const missing = settings.addLabels.filter((name) => !target.labels.includes(name));
+  if (!template && missing.length === 0) return false;
 
   const marker = `<!-- comment-released-issues:${tag} -->`;
   const label = async () => {
-    if (settings.addLabels.length === 0 || settings.dryRun) return true;
+    if (missing.length === 0 || settings.dryRun) return true;
     try {
-      await forge.addLabels(number, settings.addLabels);
-      await sleep(PAUSE);
+      await forge.addLabels(number, missing);
       return true;
     } catch (error) {
       problem(`Could not label #${number}: ${error.message}`);
@@ -280,7 +274,7 @@ async function announce({ forge, settings, runner, self, sleep, problem, tag, re
     // Only a marker from a bot, a maintainer or the token's own user counts, so that nobody else can silence
     // the comment.
     const user = comment.user ?? {};
-    const own = user.type === "Bot" || BOTS.includes(user.login) || (self && user.login === self);
+    const own = isBot(user) || (user.login && user.login === (await forge.self()));
     if (own || TRUSTED.includes(await forge.association({ ...comment, user }))) {
       runner.info(`#${number} already has the comment for ${tag}`);
       // The labels may have failed on the run that posted it.
@@ -299,23 +293,20 @@ async function announce({ forge, settings, runner, self, sleep, problem, tag, re
       release_url: release.html_url,
       release_name: name,
       tag,
-      version: tag.slice(releaseLine(tag).length).replace(/^[vr]/, ""),
+      version: versionOf(tag),
       previous_tag: previousTag,
       repository: settings.repository,
       author,
       number,
     });
     await forge.comment(number, `${body}\n\n${marker}`);
-    await sleep(PAUSE);
   }
   if (!(await label()) && !template) return false;
   runner.info(`${template ? "Commented on" : "Labelled"} #${number}`);
   return true;
 }
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-export async function run(env, { fetch, sleep = wait, write } = {}) {
+export async function run(env, { fetch, sleep, write } = {}) {
   const runner = createRunner(env, write);
   const done = [];
   let problems = 0;
@@ -345,13 +336,12 @@ export async function run(env, { fetch, sleep = wait, write } = {}) {
       throw new Error(`${total} comments exceed max-comments (${settings.limit}); nothing was posted`);
     }
 
-    const self = total > 0 ? await forge.self() : null;
     for (const { tag, previousTag, release, targets } of plans) {
       const announced = { tag, previousTag, issues: [], pullRequests: [] };
       done.push(announced);
       for (const target of targets) {
         try {
-          const context = { forge, settings, runner, self, sleep, problem, tag, release, previousTag, target };
+          const context = { forge, settings, runner, problem, tag, release, previousTag, target };
           if (await announce(context)) {
             announced[target.isPull ? "pullRequests" : "issues"].push(target.number);
           }
@@ -361,11 +351,11 @@ export async function run(env, { fetch, sleep = wait, write } = {}) {
       }
     }
     report(runner, settings, done);
+    return problems > 0 && settings.failOnError ? 1 : 0;
   } catch (error) {
     runner.error(error.message);
     return 1;
   }
-  return problems > 0 && runner.input("fail-on-error").toLowerCase() === "true" ? 1 : 0;
 }
 
 function report(runner, settings, done) {

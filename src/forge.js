@@ -10,15 +10,16 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
   const base = `${apiUrl.replace(/\/$/, "")}/repos/${repository}`;
   const size = provider === "gitea" ? "limit=50" : "per_page=100";
 
+  let login;
   const shared = {
     releases: () => client.pages(`${base}/releases?${size}`),
     /** The login behind the token, or null where the token cannot say, as GitHub's workflow token cannot. */
-    async self() {
-      try {
-        return (await client.get(`${apiUrl.replace(/\/$/, "")}/user`)).login;
-      } catch {
-        return null;
-      }
+    self() {
+      login ??= client.get(`${apiUrl.replace(/\/$/, "")}/user`).then(
+        (user) => user.login,
+        () => null,
+      );
+      return login;
     },
     issue: (number) => client.get(`${base}/issues/${number}`),
     comments: (number) => client.pages(`${base}/issues/${number}/comments?${size}`),
@@ -26,6 +27,7 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
     addLabels: (number, labels) => client.post(`${base}/issues/${number}/labels`, { labels }),
   };
   const names = (files) => files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
+  const toCommit = (c) => ({ sha: c.sha, message: c.commit.message, merge: c.parents?.length > 1 });
   shared.pullFiles = async (number) => names(await client.pages(`${base}/pulls/${number}/files?${size}`));
   shared.pullCommits = async (number) =>
     (await client.pages(`${base}/pulls/${number}/commits?${size}`)).map((commit) => commit.sha);
@@ -48,7 +50,7 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
       },
       async commits(from, to) {
         const commits = await client.pages(`${base}/compare/${basehead(from, to)}?per_page=100`, (d) => d.commits);
-        return commits.map((c) => ({ sha: c.sha, message: c.commit.message, merge: c.parents?.length > 1 }));
+        return commits.map(toCommit);
       },
       /** The merged pull requests behind the commits, each with the issues linked to it and its commits. */
       async linked(commits, warn) {
@@ -63,7 +65,7 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
           );
           const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
           try {
-            const answer = await client.post(graphqlUrl, { query, variables: { owner, name } });
+            const answer = await client.query(graphqlUrl, { query, variables: { owner, name } });
             if (answer.errors) throw new Error(answer.errors.map((e) => e.message).join("; "));
             for (const [alias, commit] of Object.entries(answer.data.repository)) {
               for (const node of commit?.associatedPullRequests?.nodes ?? []) {
@@ -109,11 +111,11 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
       },
       async files(sha) {
         const data = await client.get(`${base}/git/commits/${sha}`);
-        return (data.files ?? []).map((f) => f.filename);
+        return names(data.files ?? []);
       },
       async commits(from, to) {
         const data = await client.get(`${base}/compare/${basehead(from, to)}`);
-        return data.commits.map((c) => ({ sha: c.sha, message: c.commit.message, merge: c.parents?.length > 1 }));
+        return data.commits.map(toCommit);
       },
       /** There is no list of linked issues, so the description is returned to be read for keywords. */
       async linked(commits, warn) {

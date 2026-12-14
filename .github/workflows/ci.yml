@@ -62,9 +62,10 @@ jobs:
           install_args: node
 
       - name: Test
+        shell: bash
         run: |
           node --version
-          node --test "test/*.test.js"
+          script/check test
 
   # Against real servers, started in Docker inside the job.
   forges:

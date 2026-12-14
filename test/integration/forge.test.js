@@ -8,7 +8,8 @@ import { seed } from "./seed.js";
 
 const { FORGE_URL, OWNER_TOKEN, REPORTER_TOKEN } = process.env;
 
-test("comments on and labels exactly the reporter's resolved issues, once", async () => {
+// A freshly seeded repository and the environment the runner would give the action for its newest release.
+async function seeded(inputs) {
   const { repository, api } = await seed({ url: FORGE_URL, ownerToken: OWNER_TOKEN, reporterToken: REPORTER_TOKEN });
   const env = {
     ...defaultInputs(),
@@ -17,9 +18,14 @@ test("comments on and labels exactly the reporter's resolved issues, once", asyn
     INPUT_REPOSITORY: repository,
     INPUT_TAG: "v1.1.0",
     "INPUT_GITHUB-TOKEN": OWNER_TOKEN,
-    "INPUT_ADD-LABELS": "released",
     "INPUT_FAIL-ON-ERROR": "true",
+    ...inputs,
   };
+  return { env, api };
+}
+
+test("comments on and labels exactly the reporter's resolved issues, once", async () => {
+  const { env, api } = await seeded({ "INPUT_ADD-LABELS": "released" });
 
   assert.equal(await run(env), 0);
   assert.equal(await run(env), 0);
@@ -46,17 +52,7 @@ for (const [path, announced] of [
   ["b.txt", 2], // the direct commit
 ])
   test(`path ${path} announces only what changed it`, async () => {
-    const { repository, api } = await seed({ url: FORGE_URL, ownerToken: OWNER_TOKEN, reporterToken: REPORTER_TOKEN });
-    const env = {
-      ...defaultInputs(),
-      GITHUB_API_URL: `${FORGE_URL}/api/v1`,
-      GITHUB_SERVER_URL: FORGE_URL,
-      INPUT_REPOSITORY: repository,
-      INPUT_TAG: "v1.1.0",
-      "INPUT_GITHUB-TOKEN": OWNER_TOKEN,
-      INPUT_PATH: path,
-      "INPUT_FAIL-ON-ERROR": "true",
-    };
+    const { env, api } = await seeded({ INPUT_PATH: path });
 
     assert.equal(await run(env), 0);
 
