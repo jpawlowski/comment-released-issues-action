@@ -24,9 +24,9 @@ pushed_ref=${PRE_COMMIT_LOCAL_BRANCH:-HEAD}
 pushed_commit=${PRE_COMMIT_TO_REF:-HEAD}
 current_branch=$(git symbolic-ref --quiet --short HEAD || true)
 case ${pushed_ref} in
-    HEAD | refs/tags/*) ;;
-    "refs/heads/${current_branch}") [[ -n ${current_branch} ]] || die "HEAD is detached" ;;
-    *) die "this push sends ${pushed_ref#refs/heads/}, not the checked-out ${current_branch:-HEAD}" ;;
+HEAD | refs/tags/*) ;;
+"refs/heads/${current_branch}") [[ -n ${current_branch} ]] || die "HEAD is detached" ;;
+*) die "this push sends ${pushed_ref#refs/heads/}, not the checked-out ${current_branch:-HEAD}" ;;
 esac
 [[ $(git rev-parse "${pushed_commit}^{commit}") == $(git rev-parse HEAD) ]] ||
     die "${pushed_ref#refs/*/} does not point at the checked-out HEAD"
