@@ -1,5 +1,8 @@
-// A small JSON client. Reads are repeated after a server error or a rate limit; writes never are, because a
-// comment that was stored before the connection broke would be posted twice.
+// A small JSON client. Reads are repeated after a server error or a rate limit. A write is repeated only after a
+// rate limit, which rejects it; after any other failure it may have been stored and would be posted twice.
+//
+// Redirects are never followed: fetch turns a redirected POST into a GET that succeeds without writing anything,
+// and the token belongs to the address it was given for.
 
 export class HttpError extends Error {
   constructor(method, url, status, message) {
@@ -14,10 +17,11 @@ export function createClient({
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
 }) {
   async function send(method, url, body) {
-    const attempts = method === "GET" || url.endsWith("/graphql") ? 4 : 1;
+    const read = method === "GET" || url.endsWith("/graphql");
     for (let attempt = 1; ; attempt++) {
       const response = await fetch(url, {
         method,
+        redirect: "manual",
         headers: {
           accept: "application/json",
           authorization: `token ${token}`,
@@ -30,13 +34,19 @@ export function createClient({
         const text = await response.text();
         return { data: text ? JSON.parse(text) : null, headers: response.headers };
       }
-      const limited = response.status === 429 || (response.status === 403 && response.headers.get("retry-after"));
-      if (attempt >= attempts || !(limited || response.status >= 500)) {
+      if (response.status >= 300 && response.status < 400) {
+        const target = response.headers.get("location");
+        throw new HttpError(method, url, response.status, `redirected to ${target}; use the current address and name`);
+      }
+      const reset = response.headers.get("x-ratelimit-remaining") === "0";
+      const after = response.headers.get("retry-after");
+      const limited = response.status === 429 || (response.status === 403 && (after || reset));
+      if (attempt >= 4 || !(limited || (read && response.status >= 500))) {
         const detail = await response.text();
         throw new HttpError(method, url, response.status, detail.slice(0, 300));
       }
-      const wait = Number(response.headers.get("retry-after")) || 2 ** attempt;
-      await sleep(Math.min(wait, 60) * 1000);
+      const wait = Number(after) || (reset ? Number(response.headers.get("x-ratelimit-reset")) - Date.now() / 1000 : 0);
+      await sleep(Math.min(Math.max(wait, 2 ** attempt), 60) * 1000);
     }
   }
 
@@ -50,7 +60,10 @@ export function createClient({
       for (let next = url; next; ) {
         const { data, headers } = await send("GET", next);
         items.push(...pick(data));
-        next = headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1];
+        const link = headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1];
+        // Gitea and Forgejo build this link from their configured address, which may not be the one in use.
+        // Only its page number is taken, so the token never leaves for another host.
+        next = link && Object.assign(new URL(url), { search: new URL(link).search }).href;
       }
       return items;
     },

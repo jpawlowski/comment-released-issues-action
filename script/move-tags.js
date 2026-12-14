@@ -4,6 +4,7 @@
 //
 // Usage: node script/move-tags.js vX.Y.Z   (reads GITHUB_REPOSITORY, GITHUB_API_URL and GH_TOKEN)
 
+import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createClient } from "../src/http.js";
 
@@ -42,6 +43,6 @@ export async function moveTags(tag, env, { fetch, log = console.log } = {}) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   await moveTags(process.argv[2] ?? "", process.env);
 }

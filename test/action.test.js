@@ -192,7 +192,7 @@ describe("which release", () => {
         releases: [release(tag), ...(other ? [release(other)] : []), release(previous)],
         ranges: { [`${previous}...${tag}`]: [], ...(other ? { [`${other}...${tag}`]: [] } : {}) },
       });
-      const result = await server.action({ tag, ...inputs });
+      const result = await server.action({ tag, path: ".", ...inputs });
       assert.equal(result.outputs["previous-tag"], previous);
     });
   }
@@ -201,18 +201,85 @@ describe("which release", () => {
     const releases = [release("b-v1.1.0"), release("a-v1.1.0"), release("b-v1.0.0"), release("a-v1.0.0")];
     const ranges = { "a-v1.0.0...a-v1.1.0": [], "b-v1.0.0...b-v1.1.0": [] };
     const many = await fakeGitHub({ releases, ranges }).action({
-      tag: '{"a--tag_name":"a-v1.1.0","b--tag_name":"b-v1.1.0","releases_created":"true"}',
+      tag: '{"pkg/a--tag_name":"a-v1.1.0","pkg/b--tag_name":"b-v1.1.0","releases_created":"true"}',
     });
     assert.equal(many.outputs["previous-tag"], "a-v1.0.0 b-v1.0.0");
     const pushed = await fakeGitHub({ releases, ranges }).action(
-      {},
+      { path: "pkg/a" },
       { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "a-v1.1.0" },
     );
     assert.equal(pushed.outputs["previous-tag"], "a-v1.0.0");
   });
 
+  test("changesets' root package is found by its v tag", async () => {
+    const result = await run(simple(), { tag: '[{"name":"pkg","version":"1.0.1"}]' });
+    assert.equal(result.outputs.issues, "[2]");
+  });
+
   test("an unknown or missing tag fails", async () => {
     assert.equal((await run(simple(), { tag: "v9" })).code, 1);
     assert.equal((await simple().action({})).code, 1);
+  });
+});
+
+describe("monorepo", () => {
+  const monorepo = () =>
+    fakeGitHub({
+      releases: [release("b-v1.1.0"), release("a-v1.5.0"), release("b-v1.0.0")],
+      ranges: { "b-v1.0.0...b-v1.1.0": ["aaa", "bbb"] },
+      commits: {
+        aaa: { message: "fix: a\n\nfixes #1", files: ["packages/a/x.js"] },
+        bbb: { message: "fix: b\n\nfixes #2", files: ["packages/b/x.js"] },
+      },
+      issues: { 1: issue(1), 2: issue(2) },
+    });
+
+  test("only commits that change the package count", async () => {
+    const server = monorepo();
+    await server.action({ tag: "b-v1.1.0", path: "packages/b/" });
+    assert.deepEqual(server.commented(), [2]);
+  });
+
+  test("release-please's outputs carry the path", async () => {
+    const server = monorepo();
+    await server.action({ tag: '{"packages/b--tag_name":"b-v1.1.0"}' });
+    assert.deepEqual(server.commented(), [2]);
+  });
+
+  test("without a path nothing is guessed", async () => {
+    const server = monorepo();
+    assert.equal((await server.action({ tag: "b-v1.1.0" })).code, 1);
+    assert.deepEqual(server.posted, []);
+  });
+});
+
+describe("where the token goes and what gets written", () => {
+  test("another server needs its own token", async () => {
+    const server = simple();
+    const result = await run(server, { "api-url": "https://git.example.org/api/v1" });
+    assert.equal(result.code, 1);
+    assert.deepEqual(server.calls, []);
+  });
+
+  test("an empty comment silences pre-releases and pull requests too", async () => {
+    const server = fakeGitHub({
+      releases: [release("v1.1.0-rc.1"), release("v1.0.0")],
+      ranges: { "v1.0.0...v1.1.0-rc.1": ["aaa"] },
+      commits: { aaa: { pulls: { 9: [2] } } },
+      issues: { 2: issue(2), 9: issue(9, { pull_request: {} }) },
+    });
+    await server.action({ tag: "v1.1.0-rc.1", comment: "", "add-labels": "released", "include-pull-requests": "true" });
+    assert.deepEqual(server.commented(), []);
+    assert.equal(server.posted.length, 2);
+  });
+
+  test("labels that failed are added by the next run", async () => {
+    const comments = {};
+    const broken = simple({}, { comments, fail: "/issues/2/labels" });
+    const first = await run(broken, { "add-labels": "released" });
+    assert.equal(first.outputs.issues, "[2]");
+    const fixed = simple({}, { comments });
+    await run(fixed, { "add-labels": "released" });
+    assert.deepEqual(fixed.posted, [{ number: 2, labels: ["released"] }]);
   });
 });

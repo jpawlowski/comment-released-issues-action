@@ -13,6 +13,11 @@ inputs:
       Tag or tags of the published release: a list, a JSON array of tags or of changesets' published packages, or
       toJSON of the release-please outputs. Defaults to the release or tag of the event.
     default: ${{ github.event.release.tag_name }}
+  path:
+    description: >-
+      Directory of the released package in a monorepo, or several on separate lines: only commits that change it
+      count. "." is the whole repository. Taken from the outputs of release-please where tag gets those.
+    default: ""
   previous-tag:
     description: Where the range starts, instead of the previous published release
     default: ""
@@ -27,7 +32,7 @@ inputs:
   comment:
     description: >-
       Comment on an issue. Placeholders: {release_link}, {release_url}, {release_name}, {tag}, {version},
-      {previous_tag}, {repository}, {author}, {number}. Empty posts no comment and only adds the labels.
+      {previous_tag}, {repository}, {author}, {number}. Empty posts no comment at all and only adds the labels.
     default: The change that resolves this issue is part of {release_link}, which is now available.
   prerelease-comment:
     description: Comment on an issue for a pre-release, with the same placeholders
@@ -64,7 +69,7 @@ inputs:
     description: List what would be commented on and post nothing
     default: "false"
   max-comments:
-    description: Post nothing at all if more than this many comments would be posted
+    description: Post nothing at all if more issues and pull requests than this qualify
     default: "100"
   fail-on-error:
     description: Fail the step when a single lookup or comment failed, not only warn
@@ -75,7 +80,10 @@ inputs:
     description: Repository of the release and its issues, as owner/name
     default: ${{ github.repository }}
   github-token:
-    description: Token for that repository
+    description: Token for that repository. Needed when api-url names another server.
+    default: ""
+  default-token:
+    description: Leave unset. The workflow's own token, used for the server that runs the workflow only.
     default: ${{ github.token }}
   provider:
     description: auto, github, gitea or forgejo
@@ -98,4 +106,4 @@ outputs:
 
 runs:
   using: node24
-  main: src/main.js
+  main: src/index.js

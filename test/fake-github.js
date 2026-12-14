@@ -1,5 +1,6 @@
 // A GitHub that answers the calls of the action from a description of releases, commits and issues.
 
+import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,11 +37,13 @@ export function fakeGitHub({ releases, ranges = {}, commits = {}, issues = {}, c
   const reply = (status, data, headers = {}) =>
     new Response(data === undefined ? "" : JSON.stringify(data), { status, headers });
 
-  async function fetch(url, { method, body }) {
+  async function fetch(url, { method, body, headers }) {
     calls.push(`${method} ${url}`);
     if (fail && `${method} ${url}`.includes(fail)) return reply(502, { message: "Server Error\n::error::injected" });
     const sent = body && JSON.parse(body);
     const { pathname } = new URL(url);
+    assert.ok(headers.authorization.length > "token ".length);
+    if (pathname === "/user") return reply(403, { message: "Resource not accessible by integration" });
 
     if (pathname === "/graphql") {
       const repository = {};
@@ -58,6 +61,8 @@ export function fakeGitHub({ releases, ranges = {}, commits = {}, issues = {}, c
     }
     const path = pathname.replace("/repos/owner/repo/", "");
     if (path === "releases") return reply(200, releases);
+    const [, commit] = path.match(/^commits\/(\w+)$/) ?? [];
+    if (commit) return reply(200, { files: (commits[commit]?.files ?? []).map((filename) => ({ filename })) });
     if (path.startsWith("compare/")) {
       const ids = ranges[decodeURIComponent(path.slice("compare/".length))];
       if (!ids) return reply(404, { message: "Not Found" });
@@ -98,7 +103,7 @@ export function fakeGitHub({ releases, ranges = {}, commits = {}, issues = {}, c
         GITHUB_REPOSITORY: "owner/repo",
         GITHUB_OUTPUT: output,
         GITHUB_STEP_SUMMARY: summary,
-        "INPUT_GITHUB-TOKEN": "token",
+        "INPUT_DEFAULT-TOKEN": "token",
         INPUT_REPOSITORY: "owner/repo",
         ...env,
         ...Object.fromEntries(Object.entries(inputs).map(([k, v]) => [`INPUT_${k.toUpperCase()}`, v])),

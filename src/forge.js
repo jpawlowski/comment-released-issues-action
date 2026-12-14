@@ -12,6 +12,14 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
 
   const shared = {
     releases: () => client.pages(`${base}/releases?${size}`),
+    /** The login behind the token, or null where the token cannot say, as GitHub's workflow token cannot. */
+    async self() {
+      try {
+        return (await client.get(`${apiUrl.replace(/\/$/, "")}/user`)).login;
+      } catch {
+        return null;
+      }
+    },
     issue: (number) => client.get(`${base}/issues/${number}`),
     comments: (number) => client.pages(`${base}/issues/${number}/comments?${size}`),
     comment: (number, body) => client.post(`${base}/issues/${number}/comments`, { body }),
@@ -29,6 +37,10 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
         // Page 2 leaves out the changed files, which the first page always carries.
         const data = await client.get(`${base}/compare/${basehead(from, to)}?per_page=1&page=2`);
         return data.status === "ahead";
+      },
+      async files(sha) {
+        const pages = await client.pages(`${base}/commits/${sha}?per_page=100`, (d) => d.files ?? []);
+        return pages.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
       },
       async commits(from, to) {
         const commits = await client.pages(`${base}/compare/${basehead(from, to)}?per_page=100`, (d) => d.commits);
@@ -90,6 +102,10 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
       async isAncestor(from, to) {
         // There is no status field: behind means commits one way and none the other.
         return (await count(from, to)) > 0 && (await count(to, from)) === 0;
+      },
+      async files(sha) {
+        const data = await client.get(`${base}/git/commits/${sha}`);
+        return (data.files ?? []).map((f) => f.filename);
       },
       async commits(from, to) {
         const data = await client.get(`${base}/compare/${basehead(from, to)}`);
