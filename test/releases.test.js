@@ -121,6 +121,10 @@ test("a stray backtick does not pair with one inside a fence", () => {
   assert.deepEqual(closingReferences("the ` char\n```\nfoo ` bar\nCloses #5\n```", where), []);
   assert.deepEqual(closingReferences("a stray ` here\n- item `x`\nCloses #5", where), [5]);
   assert.deepEqual(closingReferences("escaped \\`x\nCloses #5 and `y`", where), [5]);
+  assert.deepEqual(closingReferences("C:\\\\`fixes #5`", where), []);
+  assert.deepEqual(closingReferences("`a\n2. b fixes #5`", where), []);
+  assert.deepEqual(closingReferences("`a\n1. b`\nfixes #5", where), [5]);
+  assert.deepEqual(closingReferences(`Intro <!-- ${"x".repeat(5000)} fixes #7 -->`, where), []);
 });
 
 test("many openings of a comment are scanned in reasonable time", () => {

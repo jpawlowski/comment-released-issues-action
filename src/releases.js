@@ -54,12 +54,12 @@ const HIDDEN = new RegExp(
   [
     /^ {0,3}<!--[\s\S]*?(?:-->|(?![\s\S]))/,
     // Bounded, so that many openings without a closing cannot make the scan quadratic.
-    /<!--[\s\S]{0,4000}?-->/,
+    /<!--[\s\S]{0,20000}?-->/,
     // A backtick fence has no backtick behind it on its line; that would be inline code.
     /^[ \t]*(?:(`{3,})(?=[^`\n]*$)|(~{3,}))[\s\S]*?(?:^[ \t]*\1\2[`~]*[ \t]*$|(?![\s\S]))/,
     // A code span ends at the next run of as many backticks, within its paragraph: a blank line, a fence, a heading,
-    // a list item or a quote ends the paragraph, and a backslash before the first backtick keeps it plain.
-    /(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*(?:\n|`{3,}|~{3,}|#{1,6}\s|[-*+]\s|\d+[.)]\s|>))[\s\S])*?(?<!`)\3(?!`)/,
+    // a list item or a quote ends the paragraph, and an odd number of backslashes before the first backtick keeps it plain.
+    /(?<![`])(?<!(?<!\\)(?:\\\\)*\\)(`+)(?!`)(?:(?!\n[ \t]*(?:\n|`{3,}|~{3,}|#{1,6}\s|[-*+]\s+\S|1[.)]\s+\S|>))[\s\S])*?(?<!`)\3(?!`)/,
   ]
     .map((pattern) => pattern.source)
     .join("|"),
