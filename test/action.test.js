@@ -332,6 +332,40 @@ test("a label that failed alone is not counted", async () => {
   assert.equal(result.outputs.count, "0");
 });
 
+for (const [bodies, expected] of [
+  [{ 10: "Reverts owner/repo#9" }, []],
+  [{ 10: "Reverts owner/repo#9", 11: "Reverts owner/repo#10" }, [2]],
+  [{ 10: "Reverts other/repo#9" }, [2]],
+])
+  test(`reverts by pull request: ${JSON.stringify(bodies)}`, async () => {
+    const pulls = [9, ...Object.keys(bodies).map(Number)];
+    const server = fakeGitHub({
+      releases: [release("v1.0.1"), release("v1.0.0")],
+      ranges: { "v1.0.0...v1.0.1": pulls.map((n) => `c${n}`) },
+      commits: Object.fromEntries(pulls.map((n) => [`c${n}`, { pulls: { [n]: n === 9 ? [2] : [] } }])),
+      bodies,
+      issues: { 2: issue(2) },
+    });
+    await server.action({ tag: "v1.0.1" });
+    assert.deepEqual(server.commented(), expected);
+  });
+
+test("on another server, an address in a commit message points at that server", async () => {
+  const server = fakeGitHub({
+    releases: [release("v1.0.1"), release("v1.0.0")],
+    ranges: { "v1.0.0...v1.0.1": ["aaa"] },
+    commits: { aaa: { message: "fixes https://git.example.org/owner/repo/issues/2" } },
+    issues: { 2: issue(2) },
+  });
+  await server.action({
+    tag: "v1.0.1",
+    provider: "github",
+    "api-url": "https://git.example.org",
+    "github-token": "other",
+  });
+  assert.deepEqual(server.commented(), [2]);
+});
+
 test("a revert within a pull request leaves the pull request", async () => {
   const server = fakeGitHub({
     releases: [release("v1.0.1"), release("v1.0.0")],

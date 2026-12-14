@@ -32,7 +32,16 @@ export const release = (tag, changes = {}) => ({
  * those of its commits unless pullFiles names them. issues: number to issue.
  * fail: substring of "METHOD url" whose calls fail with 502.
  */
-export function fakeGitHub({ releases, ranges = {}, commits = {}, pullFiles = {}, issues = {}, comments = {}, fail }) {
+export function fakeGitHub({
+  releases,
+  ranges = {},
+  commits = {},
+  pullFiles = {},
+  bodies = {},
+  issues = {},
+  comments = {},
+  fail,
+}) {
   const posted = [];
   const calls = [];
   const reply = (status, data, headers = {}) =>
@@ -52,6 +61,7 @@ export function fakeGitHub({ releases, ranges = {}, commits = {}, pullFiles = {}
         const nodes = Object.entries(commits[sha]?.pulls ?? {}).map(([number, linked]) => ({
           number: Number(number),
           merged: true,
+          body: bodies[number] ?? "",
           closingIssuesReferences: {
             nodes: linked.map((n) => ({ number: n, repository: { nameWithOwner: "owner/repo" } })),
           },

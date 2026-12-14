@@ -8,7 +8,7 @@ assignees: jpawlowski
 
 **TL;DR**
 
-**Where:** <!-- input, step, workflow -->
+**Where:** <!-- server (GitHub, Gitea, Forgejo) and version, action version or SHA, input, step, workflow -->
 
 **Now:**
 

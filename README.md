@@ -95,7 +95,7 @@ Two differences from GitHub:
 
 - Closed by the release: linked to one of its merged pull requests, or named with a closing keyword such as
   `Closes #12` in a commit message (`commit-keywords`) or, on Gitea and Forgejo, a pull request description. A
-  plain mention does not count, and neither does a reverted commit. In a fork that merges its upstream, set
+  plain mention does not count, and neither does a reverted commit or pull request. In a fork that merges its upstream, set
   `commit-keywords: false`, or upstream's `fixes #N` counts for the fork's own issue N.
 - Closed as completed, in the same repository.
 - Not opened by a bot, an owner, a member or a collaborator. GitHub reports a private organization member as a

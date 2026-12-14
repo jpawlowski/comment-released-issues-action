@@ -15,6 +15,7 @@ import {
   releaseLine,
   render,
   revertedCommits,
+  revertedPulls,
   versionOf,
 } from "./releases.js";
 import { createRunner } from "./runner.js";
@@ -64,7 +65,10 @@ function readSettings(runner) {
     provider,
     apiUrl,
     graphqlUrl: (!runner.input("api-url") && env.GITHUB_GRAPHQL_URL) || `${apiUrl.replace(/\/(v3\/?)?$/, "")}/graphql`,
-    webUrl: env.GITHUB_SERVER_URL || "https://github.com",
+    // Where the issues of an address in a commit message have to be, to be the ones commented on.
+    webUrl: elsewhere
+      ? apiUrl.replace(/\/api\/v\d+\/?$/, "").replace("//api.github.com", "//github.com")
+      : env.GITHUB_SERVER_URL || "https://github.com",
     comment: runner.input("comment"),
     prereleaseComment: runner.input("prerelease-comment"),
     pullRequestComment: runner.input("pull-request-comment"),
@@ -146,7 +150,10 @@ async function changes({ forge, settings, commits, paths, problem }) {
   };
   // What was taken back closes nothing, neither by itself nor through the pull request that brought it.
   const dead = new Set(reverted.keys());
-  for (const [number, pull] of await forge.linked(commits, problem)) {
+  // A revert is always the newer pull request, so newest first settles it before what it takes back.
+  const takenBack = new Set();
+  const linked = [...(await forge.linked(commits, problem))].sort(([a], [b]) => b - a);
+  for (const [number, pull] of linked) {
     const own = new Set(pull.shas);
     if (reverted.size > 0) {
       try {
@@ -156,10 +163,11 @@ async function changes({ forge, settings, commits, paths, problem }) {
       }
     }
     // A revert inside the same pull request is part of its work, not the end of it.
-    if ([...own].some((sha) => reverted.has(sha) && !own.has(reverted.get(sha)))) {
+    if (takenBack.has(number) || [...own].some((sha) => reverted.has(sha) && !own.has(reverted.get(sha)))) {
       for (const sha of own) dead.add(sha);
       continue;
     }
+    for (const target of revertedPulls(pull.description, settings)) takenBack.add(target);
     if (!(await belongs(`#${number}`, () => forge.pullFiles(number)))) continue;
     pulls.push(number);
     for (const issue of pull.issues) issues.add(issue);
@@ -232,7 +240,7 @@ async function plan({ forge, settings, runner, releases, wanted, problem }) {
       const reason = await skipReason(forge, settings, item, isPull);
       if (reason) runner.info(`#${number} gets no comment: ${reason}`);
       else {
-        const labels = (item.labels ?? []).map((l) => l.name);
+        const labels = (item.labels ?? []).map((l) => l.name.toLowerCase());
         result.targets.push({ number, isPull, author: item.user?.login ?? "", labels });
       }
     } catch (error) {
@@ -254,7 +262,7 @@ async function announce({ forge, settings, runner, problem, tag, release, previo
       : release.prerelease
         ? settings.prereleaseComment
         : settings.comment;
-  const missing = settings.addLabels.filter((name) => !target.labels.includes(name));
+  const missing = settings.addLabels.filter((name) => !target.labels.includes(name.toLowerCase()));
   if (!template && missing.length === 0) return false;
 
   const marker = `<!-- comment-released-issues:${tag} -->`;

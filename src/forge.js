@@ -60,7 +60,7 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
           const batch = commits.slice(start, start + 50);
           const fields = batch.map(
             (c, i) => `c${i}: object(oid: "${c.sha}") { ... on Commit { associatedPullRequests(first: 10) { nodes {
-              number merged closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } }
+              number merged body closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } }
             } } } }`,
           );
           const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
@@ -73,7 +73,7 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
                 const issues = node.closingIssuesReferences.nodes
                   .filter((issue) => issue.repository.nameWithOwner.toLowerCase() === repository.toLowerCase())
                   .map((issue) => issue.number);
-                const pull = pulls.get(node.number) ?? { issues, body: "", shas: [] };
+                const pull = pulls.get(node.number) ?? { issues, body: "", description: node.body, shas: [] };
                 pull.shas.push(batch[Number(alias.slice(1))].sha);
                 pulls.set(node.number, pull);
               }
@@ -96,14 +96,20 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
     let known;
     return {
       ...shared,
-      /** A name the repository does not have yet is silently dropped, so it is created first. */
+      /**
+       * A name neither the repository nor its organization has is silently dropped, so it is created first. A label
+       * of the repository would shadow the organization's one of the same name.
+       */
       async addLabels(number, labels) {
-        known ??= new Set((await client.pages(`${base}/labels?${size}`)).map((label) => label.name));
-        for (const name of labels.filter((label) => !known.has(label))) {
+        known ??= await labelNames();
+        for (const name of labels.filter((label) => !known.has(label.toLowerCase()))) {
           await client.post(`${base}/labels`, { name, color: "#0e8a16" });
-          known.add(name);
+          known.set(name.toLowerCase(), name);
         }
-        await shared.addLabels(number, labels);
+        await shared.addLabels(
+          number,
+          labels.map((label) => known.get(label.toLowerCase())),
+        );
       },
       async isAncestor(from, to) {
         // There is no status field: behind means commits one way and none the other.
@@ -124,7 +130,7 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
           try {
             const found = await client.get(`${base}/commits/${sha}/pull`);
             if (!found.merged) continue;
-            const pull = pulls.get(found.number) ?? { issues: [], body: found.body, shas: [] };
+            const pull = pulls.get(found.number) ?? { issues: [], body: found.body, description: found.body, shas: [] };
             pull.shas.push(sha);
             pulls.set(found.number, pull);
           } catch (error) {
@@ -144,6 +150,20 @@ export function createForge({ provider, client, apiUrl, graphqlUrl, repository }
         return associations.get(login);
       },
     };
+
+    /** Every label an issue of this repository can carry, by its lower-case name. */
+    async function labelNames() {
+      const owner = repository.split("/")[0];
+      let shared = [];
+      try {
+        shared = await client.pages(`${apiUrl.replace(/\/$/, "")}/orgs/${owner}/labels?${size}`);
+      } catch (error) {
+        // The owner is a user, or the token may not read the organization.
+        if (error.status !== 403 && error.status !== 404) throw error;
+      }
+      const own = await client.pages(`${base}/labels?${size}`);
+      return new Map([...shared, ...own].map(({ name }) => [name.toLowerCase(), name]));
+    }
 
     async function permissionOf(login) {
       const user = `${base}/collaborators/${encodeURIComponent(login)}`;

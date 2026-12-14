@@ -48,13 +48,21 @@ export function releaseLine(tag) {
 const KEYWORD =
   /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+((?:https?:\/\/\S+\/issues\/|[\w.-]+\/[\w.-]+#|#)\d+)(?!\w)/gi;
 
-// What a reader sees as code or does not see at all. An opening that is never closed hides the rest.
-const HIDDEN = [
-  /<!--[\s\S]*?(?:-->|$)/g,
-  // A backtick fence has no backtick behind it on its line; that would be inline code.
-  /^[ \t]*(?:(`{3,})(?=[^`\n]*$)|(~{3,}))[\s\S]*?(?:^[ \t]*\1\2[`~]*[ \t]*$|(?![\s\S]))/gm,
-  /`[^`\n]*`/g,
-];
+// What a reader sees as code or does not see at all. Whatever opens first wins, so a quoted "<!--" inside code is
+// code. A fence that is never closed hides the rest, as does an unclosed comment that starts a line.
+const HIDDEN = new RegExp(
+  [
+    /^ {0,3}<!--[\s\S]*?(?:-->|(?![\s\S]))/,
+    /<!--[\s\S]*?-->/,
+    // A backtick fence has no backtick behind it on its line; that would be inline code.
+    /^[ \t]*(?:(`{3,})(?=[^`\n]*$)|(~{3,}))[\s\S]*?(?:^[ \t]*\1\2[`~]*[ \t]*$|(?![\s\S]))/,
+    // A code span ends at the next run of as many backticks, on the same or a following line of the paragraph.
+    /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\3(?!`)/,
+  ]
+    .map((pattern) => pattern.source)
+    .join("|"),
+  "gm",
+);
 
 /** The text without its indented code blocks: indented lines after a blank one, outside of a list. */
 function withoutIndentedCode(text) {
@@ -77,14 +85,28 @@ function withoutIndentedCode(text) {
     .join("\n");
 }
 
+/** The text as far as a reader sees it outside of code. */
+function visible(text) {
+  return withoutIndentedCode(
+    String(text ?? "")
+      .replaceAll("\r\n", "\n")
+      .replace(HIDDEN, ""),
+  );
+}
+
+/** The pull requests of this repository that a description takes back, as GitHub's Revert button words it. */
+export function revertedPulls(text, { repository }) {
+  return [...visible(text).matchAll(/^Reverts (?:([\w.-]+\/[\w.-]+))?#(\d+)/gm)]
+    .filter(([, name]) => !name || name.toLowerCase() === repository.toLowerCase())
+    .map(([, , number]) => Number(number));
+}
+
 /** The issues of this repository that a commit message or pull request description closes by keyword. */
 export function closingReferences(text, { repository, webUrl }) {
-  const unix = String(text ?? "").replaceAll("\r\n", "\n");
-  const visible = withoutIndentedCode(HIDDEN.reduce((rest, pattern) => rest.replace(pattern, ""), unix));
   const own = repository.toLowerCase();
   const url = `${webUrl}/${own}/issues/`.toLowerCase();
   const numbers = [];
-  for (const [, reference] of visible.matchAll(KEYWORD)) {
+  for (const [, reference] of visible(text).matchAll(KEYWORD)) {
     const [, name, number] = reference.match(/^([\w.-]+\/[\w.-]+)?#(\d+)$/) ?? [];
     if (number) {
       if (!name || name.toLowerCase() === own) numbers.push(Number(number));

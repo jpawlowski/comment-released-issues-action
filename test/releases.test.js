@@ -97,3 +97,14 @@ test("tags as a list, a JSON array or release-please's outputs", () => {
   ]);
   assert.deepEqual(parseTags(""), []);
 });
+
+for (const text of ["``Closes #12``", "`Closes\n#12`", "``a ` closes #12``", "  <!-- closes #12\ntext"])
+  test(`${JSON.stringify(text)} is hidden`, () => assert.deepEqual(closingReferences(text, where), []));
+
+for (const text of [
+  "Strip `<!--` from titles.\n\nFixes #3",
+  "Strip <!-- markers.\nFixes #3",
+  "```\n<!--\n```\nFixes #3",
+  "A stray ` here.\n\nFixes #3 and another ` there",
+])
+  test(`${JSON.stringify(text)} closes #3`, () => assert.deepEqual(closingReferences(text, where), [3]));
