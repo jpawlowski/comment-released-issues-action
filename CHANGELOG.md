@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.0](https://github.com/jpawlowski/comment-released-issues-action/compare/v0.1.0...v1.0.0) (2026-12-14)
+
+
+### Features
+
+* rewrite in JavaScript with settings, and support Gitea and Forgejo ([#5](https://github.com/jpawlowski/comment-released-issues-action/issues/5)) ([03a7153](https://github.com/jpawlowski/comment-released-issues-action/commit/03a7153d35bf9295668d457df61a89dc61c7e294))
+
+
+### Maintenance
+
+* release 1.0.0 [?] ([#10](https://github.com/jpawlowski/comment-released-issues-action/issues/10)) ([746a0a1](https://github.com/jpawlowski/comment-released-issues-action/commit/746a0a1485de3e6fb7d466d415ceaf7b6dadd858))
+
 ## 0.1.0 (2026-12-14)
 
 
