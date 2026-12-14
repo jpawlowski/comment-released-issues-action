@@ -73,7 +73,8 @@ fi
 
 # The part of a tag before its version: releases of one component compare only with each other.
 line() {
-    sed -E 's/[0-9]+\.[0-9]+.*$//' <<<"$1"
+    # A dotted version with whatever follows it, else a trailing number or date such as "v2" or "2026-12-14".
+    sed -E -e 's/[0-9]+\.[0-9]+.*$//' -e t -e 's/[0-9]+([-.][0-9]+)*$//' <<<"$1"
 }
 
 # The newest published release behind TAG. A stable release looks past pre-releases, so an issue announced in
@@ -81,14 +82,16 @@ line() {
 # the range starts at the oldest of them.
 base=""
 oldest=""
+errors="$(mktemp)"
+trap 'rm -f "${errors}"' EXIT
 while IFS=$'\t' read -r candidate flag; do
     [[ -n "${candidate}" && "${candidate}" != "${TAG}" ]] || continue
     [[ "$(line "${candidate}")" == "$(line "${TAG}")" ]] || continue
     # Only "no common history" rules a release out. Any other failure would move the range further back.
     if ! status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${candidate}...${TAG}?per_page=1" \
-        --jq .status 2>&1)"; then
-        [[ "${status}" == *"HTTP 404"* ]] && continue
-        echo "::error::Could not compare ${candidate} with ${TAG}: ${status}"
+        --jq .status 2>"${errors}")"; then
+        grep -q "HTTP 404" "${errors}" && continue
+        echo "::error::Could not compare ${candidate} with ${TAG}: $(cat "${errors}")"
         exit 1
     fi
     [[ "${status}" == ahead ]] || continue

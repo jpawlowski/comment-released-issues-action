@@ -156,4 +156,18 @@ commit aaa "$(issue 2 '{"authorAssociation": "OWNER"}')"
 SKIP_ASSOCIATIONS=owner run v1.0.1
 check "associations are matched in any case" "" "$(posted)"
 
+fresh
+releases v2 v1
+range v1 v2 aaa
+commit aaa "$(issue 2)"
+GH_DEBUG=1 run v2
+check "tags without dots compare, with gh debugging on" "2" "$(posted)"
+
+fresh
+releases 2026-12-14 2026-12-01
+range 2026-12-01 2026-12-14 aaa
+commit aaa "$(issue 2)"
+run 2026-12-14
+check "date tags compare" "2" "$(posted)"
+
 exit "$((failures > 0))"

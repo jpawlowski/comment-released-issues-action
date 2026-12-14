@@ -23,6 +23,11 @@ while (($#)); do
     shift
 done
 
+# gh writes its debug log to stderr, also on success.
+if [[ -n "${GH_DEBUG:-}" ]]; then
+    echo "* Request to https://api.github.com" >&2
+fi
+
 if [[ -n "${FAKE_FAIL:-}" && "${path}" == *"${FAKE_FAIL}" ]]; then
     echo "gh: Server Error (HTTP 502)" >&2
     exit 1
