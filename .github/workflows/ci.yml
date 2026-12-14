@@ -37,7 +37,7 @@ jobs:
         run: script/check lint
 
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     permissions:
@@ -46,6 +46,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # 24 is what action.yml asks for; 26 shows early whether a later `using: node26` will work.
+        node: [24, 26]
+    env:
+      MISE_NODE_VERSION: ${{ matrix.node }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,7 +62,9 @@ jobs:
           install_args: node
 
       - name: Test
-        run: node --test "test/*.test.js"
+        run: |
+          node --version
+          node --test "test/*.test.js"
 
   # Against real servers, started in Docker inside the job.
   forges:
